@@ -5,9 +5,13 @@ import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
+import com.meepio.middleware.aegis.id.core.reconcile.CompositeReconciliationAlertListener;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationAlertListener;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationMetrics;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReport;
+import com.meepio.middleware.aegis.id.core.reconcile.ScheduledReconciliationService;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.segment.DefaultSegmentAllocator;
 import com.meepio.middleware.aegis.id.core.segment.InMemoryAtomicSegmentStore;
@@ -35,6 +39,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.EncodedResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.lang.reflect.Method;
@@ -260,6 +265,35 @@ public class AegisIdAutoConfigurationTest {
         assertNotNull(context.getBean(SimpleMeterRegistry.class));
     }
 
+    /**
+     * 验证多个对账监听器会被汇总为 Composite，而不是让 Spring 因多个候选
+     * Bean 注入失败。
+     *
+     * <p>这是自动冻结闭环的装配前提：公司告警适配器和
+     * CriticalReconciliationFreezeListener 必须同时收到同一份 CRITICAL 报告。
+     * 测试通过反射检查 ScheduledReconciliationService -> ReconciliationJob ->
+     * listener 链路，避免启动一个真实定时任务来触发外部依赖。</p>
+     */
+    @Test
+    public void shouldComposeAllReconciliationAlertListeners() {
+        context = run(MultipleReconciliationListenersConfiguration.class,
+                "aegis.id.reconciliation.enabled=true",
+                "aegis.id.reconciliation.initial-delay-millis=3600000",
+                "aegis.id.reconciliation.period-millis=3600000",
+                "aegis.id.reconciliation.targets[0].scene-id=order",
+                "aegis.id.reconciliation.targets[0].slot-id=3");
+
+        ScheduledReconciliationService scheduled =
+                context.getBean(ScheduledReconciliationService.class);
+        Object job = ReflectionTestUtils.getField(scheduled, "job");
+        Object injectedListener = ReflectionTestUtils.getField(job, "listener");
+
+        assertTrue(injectedListener instanceof CompositeReconciliationAlertListener);
+        assertEquals(2,
+                ((CompositeReconciliationAlertListener) injectedListener)
+                        .getListeners().size());
+    }
+
     private static ConfigurableApplicationContext run(Class<?> configuration,
             String... properties) {
         SpringApplication application = new SpringApplication(configuration);
@@ -347,6 +381,61 @@ public class AegisIdAutoConfigurationTest {
         @Bean
         public SegmentAllocator segmentAllocator() {
             return new DefaultSegmentAllocator(new InMemoryAtomicSegmentStore());
+        }
+    }
+
+    /**
+     * 多监听器装配测试配置。
+     *
+     * <p>两个监听器模拟“公司告警适配器 + 自动冻结适配器”。由于它们都是用户
+     * Bean，默认日志监听器会退让；这里重点是验证 Boot 不再限制只能注入一个
+     * ReconciliationAlertListener。</p>
+     */
+    @Configuration
+    @ImportAutoConfiguration(AegisIdAutoConfiguration.class)
+    static class MultipleReconciliationListenersConfiguration {
+        private final InMemoryAegisIdService sharedService =
+                new InMemoryAegisIdService(new AegisIdSettings());
+        private final SimpleMeterRegistry sharedRegistry = new SimpleMeterRegistry();
+
+        @Bean
+        public AegisIdAuthority aegisIdAuthority() {
+            return sharedService;
+        }
+
+        @Bean
+        public AegisIdService aegisIdService() {
+            // 使用不实现 AegisIdAuthority 的装饰器暴露 AegisIdService，
+            // 避免同一个内存实例产生两个 authority 候选 Bean。
+            return new MetricsAegisIdService(sharedService, sharedRegistry);
+        }
+
+        @Bean
+        public SegmentAllocator segmentAllocator() {
+            return new DefaultSegmentAllocator(new InMemoryAtomicSegmentStore());
+        }
+
+        @Bean
+        public ReconciliationAlertListener firstAlertListener() {
+            return new NoOpListener();
+        }
+
+        @Bean
+        public ReconciliationAlertListener secondAlertListener() {
+            return new NoOpListener();
+        }
+    }
+
+    /** 不执行任何动作的监听器，仅用于验证 Composite 装配。 */
+    private static final class NoOpListener implements ReconciliationAlertListener {
+        @Override
+        public void onReport(ReconciliationReport report) {
+            // no-op
+        }
+
+        @Override
+        public void onError(String sceneId, int slotId, RuntimeException error) {
+            // no-op
         }
     }
 

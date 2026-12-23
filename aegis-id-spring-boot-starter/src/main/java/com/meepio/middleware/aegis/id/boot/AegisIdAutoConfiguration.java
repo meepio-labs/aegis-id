@@ -10,6 +10,7 @@ import com.meepio.middleware.aegis.id.core.intent.FileAllocationIntentStore;
 import com.meepio.middleware.aegis.id.core.intent.FileRangeAuthorizationIntentStore;
 import com.meepio.middleware.aegis.id.core.intent.RangeAuthorizationIntentStore;
 import com.meepio.middleware.aegis.id.core.reconcile.LoggingReconciliationAlertListener;
+import com.meepio.middleware.aegis.id.core.reconcile.CompositeReconciliationAlertListener;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationAlertListener;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationJob;
@@ -42,6 +43,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 
@@ -217,7 +219,7 @@ public class AegisIdAutoConfiguration {
     @ConditionalOnBean(SegmentReconciler.class)
     public ScheduledReconciliationService scheduledReconciliationService(
             SegmentReconciler reconciler,
-            ReconciliationAlertListener listener,
+            ObjectProvider<ReconciliationAlertListener> listenersProvider,
             AegisIdProperties properties,
             ObjectProvider<ReconciliationReportStore> reportStoreProvider,
             ObjectProvider<ReconciliationMetrics> metricsProvider,
@@ -226,11 +228,22 @@ public class AegisIdAutoConfiguration {
         AegisIdProperties.Reconciliation configuration = properties.getReconciliation();
         configuration.validate();
 
+        // Spring 容器中可能同时存在多个监听器：默认日志监听器、公司告警适配器、
+        // Micrometer 桥接和管理模块的 CRITICAL 自动冻结监听器。这里统一收集为
+        // Composite，保证每个监听器都能收到同一份报告，且单个监听器异常不会
+        // 阻断其他监听器。
+        List<ReconciliationAlertListener> listeners = new ArrayList<ReconciliationAlertListener>();
+        for (ReconciliationAlertListener listener : listenersProvider.orderedStream()
+                .collect(Collectors.<ReconciliationAlertListener>toList())) {
+            listeners.add(listener);
+        }
+
         List<ReconciliationTarget> targets = new ArrayList<ReconciliationTarget>();
         for (AegisIdProperties.Target target : configuration.getTargets()) {
             targets.add(ReconciliationTarget.of(target.getSceneId(), target.getSlotId()));
         }
-        ReconciliationJob job = new ReconciliationJob(reconciler, listener, targets,
+        ReconciliationJob job = new ReconciliationJob(reconciler,
+                new CompositeReconciliationAlertListener(listeners), targets,
                 reportStoreProvider.getIfAvailable(),
                 metricsProvider.getIfAvailable());
         return new ScheduledReconciliationService(job, executor,

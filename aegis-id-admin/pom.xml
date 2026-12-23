@@ -79,6 +79,15 @@
             <scope>test</scope>
         </dependency>
         <!--
+            仅测试使用：CRITICAL 自动冻结监听器需要模拟 AegisIdService 的
+            getSlotState / freezeSlot 行为和异常路径。
+        -->
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!--
             审计持久化测试需要读取 aegis-id-mybatis 模块中的 schema-h2.sql，
             并复用与生产一致的 MyBatis 初始化方式。
         -->

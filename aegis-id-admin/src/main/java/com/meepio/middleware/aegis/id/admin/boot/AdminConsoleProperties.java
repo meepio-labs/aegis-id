@@ -54,6 +54,9 @@ public class AdminConsoleProperties {
      */
     private int reconciliationCapacity = 1000;
 
+    /** 定时对账 CRITICAL 自动止血配置。 */
+    private AutoFreeze autoFreeze = new AutoFreeze();
+
     /** 管理后台安全配置。 */
     private Security security = new Security();
 
@@ -95,6 +98,14 @@ public class AdminConsoleProperties {
 
     public void setReconciliationCapacity(int reconciliationCapacity) {
         this.reconciliationCapacity = reconciliationCapacity;
+    }
+
+    public AutoFreeze getAutoFreeze() {
+        return autoFreeze;
+    }
+
+    public void setAutoFreeze(AutoFreeze autoFreeze) {
+        this.autoFreeze = autoFreeze == null ? new AutoFreeze() : autoFreeze;
     }
 
     public Security getSecurity() {
@@ -239,6 +250,34 @@ public class AdminConsoleProperties {
                             "aegis.id.admin.security.operator-id must not be blank in TOKEN mode");
                 }
             }
+        }
+    }
+
+    /**
+     * CRITICAL 对账自动冻结配置。
+     *
+     * <p>默认开启是产品语义的一部分：UNIQUE_TREND 模式采用“不重号优先，
+     * 不确定区间宁可永久跳号”的 SLA。CRITICAL 表示怀疑状态回退或区间重叠，
+     * 自动冻结比等待人工响应更能控制重复影响。恢复和 DB_ONLY 提升仍必须
+     * 人工审批，因此这里的自动化不会扩大到高危恢复动作。</p>
+     */
+    public static class AutoFreeze {
+
+        /**
+         * 是否启用自动冻结。
+         *
+         * <p>设为 false 只适合演练环境或明确要求所有动作人工确认的特殊接入。
+         * 生产关闭该开关时，必须确保外部告警能在 CRITICAL 出现后立即叫醒
+         * on-call，否则会扩大重复发号窗口。</p>
+         */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
     }
 }

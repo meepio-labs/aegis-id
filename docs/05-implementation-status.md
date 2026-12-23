@@ -176,7 +176,7 @@
     `authorized_end`、range 授权、range 状态和 alloc 观测；
   - `STRICT_CONTIGUOUS` 场景校验 slot=0、场景起点和严格序列 currentSeq；
   - `sampleLimit` 固定为 1～10000，reader 返回超过请求上限时直接失败；
-  - 全流程只读，不自动冻结槽或提升 epoch；
+  - 手动业务抽样全流程只读，不自动冻结槽或提升 epoch；
   - 当前实时报告通过管理 API 返回并写入操作审计，尚未写入
     `ReconciliationReportStore` 历史。
 
@@ -228,7 +228,21 @@
   - 默认关闭，必须显式配置 scene + slot 目标；
   - 支持首次延迟和固定延迟周期；
   - 由 `SmartLifecycle` 启停，容器关闭时先取消任务再关闭线程池；
-  - 对账仍为只读，不自动冻结槽或提升 epoch。
+  - 对账器保持只读；`SegmentReconciler` 不直接修改状态；
+  - Spring 容器中的全部 `ReconciliationAlertListener` 会组成
+    `CompositeReconciliationAlertListener`，单个监听器异常不阻断其他监听器；
+  - 手动对账 API 与业务抽样对账不经过自动冻结监听器。
+- 定时对账 CRITICAL 自动冻结：
+  - 依赖 `aegis-id-admin`、`aegis.id.admin.enabled=true` 和定时对账开启；
+  - `aegis.id.admin.auto-freeze.enabled` 默认 true，可显式关闭；
+  - 只响应“对账执行成功且存在 CRITICAL”的报告；
+  - 先读取 DB 权威槽状态，已 `FROZEN` 的槽跳过动作；
+  - 写 `AUTO_FREEZE_SLOT` 的 `SUBMITTED / SUCCESS / FAILED` 审计，
+    operator 固定为 `aegis-id-reconciler`，principalSource 为 `SYSTEM_AUTO`；
+  - 执行 `freezeSlot` 停止新的授权和补段；
+  - `SUBMITTED` 审计失败不阻断冻结，但异常会重新抛出，由指标和告警承接；
+  - 对账执行失败不自动冻结，避免把 DB / Redis 基础设施故障放大为停发；
+  - 自动冻结不需要审批；恢复 NORMAL 和提升 DB_ONLY 仍必须走审批。
 - 对账运行观测：
   - 每次执行写入 `ReconciliationExecutionRecord`；
   - 支持配置内存报告容量 `aegis.id.reconciliation.report-capacity`；
@@ -257,6 +271,7 @@
 - 查询严格连号场景的独立序列状态；未装配严格连号服务时返回 503。
 - 创建场景、创建槽、关闭场景。
 - 冻结槽、恢复槽和提升 DB_ONLY。
+- 定时对账 CRITICAL 自动冻结监听器，并把审计 operator 记录为系统账号。
 - 单槽只读对账；未装配 `SegmentReconciler` 时返回 503，不伪造健康报告。
 - 业务落库 ID 抽样对账；宿主提供 `BusinessIdSampleReader` 时自动装配，
   未提供 reconciler 时返回 503。
@@ -457,7 +472,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 - 管理后台的对账报告页面；
 - 业务抽样对账报告的持久化和独立检索；
 - 重复、跳号、停滞和恢复延迟报表；
-- 自动把 CRITICAL 转换成冻结动作的审批流（内置审批服务已实现，自动触发尚未实现）。
+- CRITICAL 冻结后的自动事件创建、恢复审批单推荐和外部工单联动。
 
 ### 管理后台 UI 与生产级权限
 

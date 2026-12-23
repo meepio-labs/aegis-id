@@ -9,6 +9,7 @@ import com.meepio.middleware.aegis.id.admin.web.AdminAuthenticationException;
 import com.meepio.middleware.aegis.id.admin.web.AdminAuthorizationException;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.MyBatisAdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.reconcile.CriticalReconciliationFreezeListener;
 import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
 import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.approval.InMemoryAdminApprovalStore;
@@ -109,6 +110,41 @@ public class AegisIdAdminAutoConfigurationTest {
         assertTrue(context.getBean(AdminApprovalStore.class)
                 instanceof InMemoryAdminApprovalStore);
         assertNotNull(context.getBean(AdminApprovalService.class));
+    }
+
+    /**
+     * 管理后台开启时，默认创建 CRITICAL 自动冻结监听器。
+     *
+     * <p>默认开启符合 UNIQUE_TREND 的安全语义：发现疑似回退或重叠时，
+     * “停止发号”优先于继续暴露重复风险。该 Bean 只有在定时对账同时开启时
+     * 才会实际消费报告。</p>
+     */
+    @Test
+    public void shouldCreateCriticalAutoFreezeListenerByDefault() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        assertNotNull(context.getBean(CriticalReconciliationFreezeListener.class));
+    }
+
+    /**
+     * 演练或特殊环境可以显式关闭自动冻结。
+     *
+     * <p>关闭后平台不会自动修改槽状态，但必须依赖外部告警和人工 Runbook。
+     * 该测试防止开关失效后变成不可解释的静默自动化。</p>
+     */
+    @Test
+    public void shouldDisableCriticalAutoFreezeListenerWhenConfigured() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token",
+                "--aegis.id.admin.auto-freeze.enabled=false");
+
+        try {
+            context.getBean(CriticalReconciliationFreezeListener.class);
+            fail("critical auto freeze listener must not be created when disabled");
+        } catch (Exception expected) {
+            // expected: BeanFactory 会抛 NoSuchBeanDefinitionException。
+        }
     }
 
     /**

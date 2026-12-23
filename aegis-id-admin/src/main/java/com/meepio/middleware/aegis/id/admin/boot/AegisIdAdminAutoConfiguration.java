@@ -10,6 +10,7 @@ import com.meepio.middleware.aegis.id.admin.approval.MyBatisAdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
+import com.meepio.middleware.aegis.id.admin.reconcile.CriticalReconciliationFreezeListener;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -120,6 +121,30 @@ public class AegisIdAdminAutoConfiguration {
                     new TransactionTemplate(transactionManager));
         }
         return new InMemoryAdminAuditRecorder(properties.getAuditCapacity());
+    }
+
+    /**
+     * 定时对账 CRITICAL 自动冻结监听器。
+     *
+     * <p>执行语义：</p>
+     * <ol>
+     *   <li>只响应对账成功且发现 CRITICAL 的报告；</li>
+     *   <li>槽尚未冻结时执行 freezeSlot，并写入 AUTO_FREEZE_SLOT 审计；</li>
+     *   <li>槽已冻结或报告非 CRITICAL 时不重复动作；</li>
+     *   <li>对账执行失败不自动冻结，交由外部告警和人工判断。</li>
+     * </ol>
+     *
+     * <p>该 Bean 实现 {@code ReconciliationAlertListener}，Boot 装配层会把
+     * 它与日志监听器、公司告警适配器一起组成 Composite 监听器。手动对账端点
+     * 不经过该监听器，仍保持只读。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.auto-freeze", name = "enabled",
+            havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean(CriticalReconciliationFreezeListener.class)
+    public CriticalReconciliationFreezeListener criticalReconciliationFreezeListener(
+            AegisIdService service, AdminAuditRecorder auditRecorder) {
+        return new CriticalReconciliationFreezeListener(service, auditRecorder);
     }
 
     /**
