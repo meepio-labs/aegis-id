@@ -326,6 +326,17 @@ id:seq:{scene-slot}:alloc:<alloc_id>
 - 超时后使用原 `alloc_id` 查询或重试。
 - JVM 崩溃后即使找回区间，只要消费位置不可证明，就整批废弃，不得从原 start 重发。
 
+Redis 客户端执行层统一通过 `RedisScriptExecutor` SPI 接入：
+
+- `aegis-id-redis` 内置短连接 Socket + RESP 执行器，适合最小集成和低频验证；
+- `aegis-id-redis-jedis / aegis-id-redis-lettuce / aegis-id-redis-redisson`
+  提供常见客户端适配器，支持连接池和宿主已有连接复用；
+- 所有适配器必须原样执行 `RedisScripts` 常量，保持 keys 顺序，不将 64 位边界
+  转换为 double；
+- 适配器只负责连接与传输，不改变 DB 授权权威和 Redis Lua 原子语义；
+- 当前自动装配只覆盖单机 Redis；Cluster、Sentinel、代理和公司统一 Redis SDK
+  需要宿主提供自定义执行器。
+
 ### 9.4 consume：JVM 本地消费
 
 - 每槽维护 current/next 双缓冲。

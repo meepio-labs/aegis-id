@@ -98,28 +98,6 @@ public class AegisIdAutoConfiguration {
         return new DefaultSegmentAllocator(new RedisSegmentStore(executor));
     }
 
-    /**
-     * 默认 Redis 脚本执行器。
-     *
-     * <p>这是一个短连接 Socket + RESP 实现，支持单机 Redis、密码和 database。
-     * 它不包含连接池、Cluster 或 Sentinel；生产高性能场景应提供自定义
-     * {@link RedisScriptExecutor} Bean，自动装配会优先使用自定义实现。</p>
-     */
-    @Bean
-    @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
-            havingValue = "MYBATIS_REDIS")
-    @ConditionalOnMissingBean(RedisScriptExecutor.class)
-    public RedisScriptExecutor redisScriptExecutor(AegisIdProperties properties) {
-        AegisIdProperties.Redis redis = properties.getRedis();
-        return new SocketRedisScriptExecutor(
-                redis.getHost(),
-                redis.getPort(),
-                redis.getPassword(),
-                redis.getDatabase(),
-                redis.getConnectTimeoutMillis(),
-                redis.getReadTimeoutMillis());
-    }
-
     @Bean
     @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
             havingValue = "MYBATIS_REDIS")
@@ -264,6 +242,44 @@ public class AegisIdAutoConfiguration {
     public SmartLifecycle aegisIdReconciliationLifecycle(
             ScheduledReconciliationService service) {
         return new AegisIdReconciliationLifecycle(service);
+    }
+
+    /**
+     * 内置 Socket Redis 执行器配置。
+     *
+     * <p>Spring 的 {@code @ConditionalOnProperty} 不支持在同一元素上叠加
+     * 多个不同取值条件。这里把 backend 条件放在嵌套配置类，把 client
+     * 条件放在 Bean 方法上，两者按 AND 语义共同生效。</p>
+     */
+    @Configuration
+    @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
+            havingValue = "MYBATIS_REDIS")
+    static class SocketRedisExecutorConfiguration {
+
+        /**
+         * 默认 Redis 脚本执行器。
+         *
+         * <p>这是一个短连接 Socket + RESP 实现，支持单机 Redis、密码和
+         * database。它不包含连接池、Cluster 或 Sentinel；生产高性能场景
+         * 应引入 Jedis / Lettuce / Redisson 适配器，或提供自定义
+         * {@link RedisScriptExecutor} Bean。</p>
+         */
+        @Bean
+        @ConditionalOnProperty(prefix = "aegis.id.redis", name = "client",
+                havingValue = "socket", matchIfMissing = true)
+        @ConditionalOnMissingBean(RedisScriptExecutor.class)
+        public RedisScriptExecutor redisScriptExecutor(
+                AegisIdProperties properties) {
+            AegisIdProperties.Redis redis = properties.getRedis();
+            redis.validate();
+            return new SocketRedisScriptExecutor(
+                    redis.getHost(),
+                    redis.getPort(),
+                    redis.getPassword(),
+                    redis.getDatabase(),
+                    redis.getConnectTimeoutMillis(),
+                    redis.getReadTimeoutMillis());
+        }
     }
 
 }

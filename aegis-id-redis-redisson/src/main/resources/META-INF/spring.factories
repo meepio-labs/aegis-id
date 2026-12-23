@@ -1,0 +1,2 @@
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+com.meepio.middleware.aegis.id.redis.redisson.AegisIdRedissonAutoConfiguration

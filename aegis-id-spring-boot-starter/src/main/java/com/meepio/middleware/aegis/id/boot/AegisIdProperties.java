@@ -190,6 +190,15 @@ public class AegisIdProperties {
      * 会优先使用宿主实现，便于接入连接池、Jedis、Lettuce 或公司统一 Redis SDK。</p>
      */
     public static class Redis {
+        /**
+         * Redis 客户端类型。
+         *
+         * <p>可选值 socket / jedis / lettuce / redisson。默认 socket 使用内置
+         * 短连接 RESP 执行器；选择其他值时必须同时引入对应适配器模块，
+         * 否则容器会因为缺少 RedisScriptExecutor 而启动失败。</p>
+         */
+        private String client = "socket";
+
         /** Redis 主机名或 IP，默认连接本机单实例。 */
         private String host = "127.0.0.1";
 
@@ -207,6 +216,54 @@ public class AegisIdProperties {
 
         /** Redis 响应读取超时时间，单位毫秒。 */
         private int readTimeoutMillis = 2000;
+
+        /**
+         * 连接池配置。
+         *
+         * <p>该配置只影响自动创建的客户端：Jedis 使用全部字段；
+         * Redisson 使用 maxTotal 和 minIdle；Lettuce 默认使用共享单连接，
+         * 不消费该配置。宿主连接资源不受影响。</p>
+         */
+        private Pool pool = new Pool();
+
+        /**
+         * 校验 Redis 连接配置。
+         *
+         * <p>在创建客户端前调用，尽早暴露 client 拼写错误和非法连接参数，
+         * 避免第一次补段时才发现配置不可用。</p>
+         */
+        public void validate() {
+            if (!"socket".equals(client) && !"jedis".equals(client)
+                    && !"lettuce".equals(client) && !"redisson".equals(client)) {
+                throw new IllegalArgumentException(
+                        "aegis.id.redis.client must be socket/jedis/lettuce/redisson");
+            }
+            if (host == null || host.trim().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "aegis.id.redis.host must not be empty");
+            }
+            if (port <= 0 || port > 65535) {
+                throw new IllegalArgumentException(
+                        "aegis.id.redis.port is out of range");
+            }
+            if (database < 0) {
+                throw new IllegalArgumentException(
+                        "aegis.id.redis.database must not be negative");
+            }
+            if (connectTimeoutMillis <= 0 || readTimeoutMillis <= 0) {
+                throw new IllegalArgumentException(
+                        "aegis.id.redis timeouts must be positive");
+            }
+            pool.validate();
+        }
+
+        public String getClient() {
+            return client;
+        }
+
+        public void setClient(String client) {
+            this.client = client;
+        }
 
         public String getHost() {
             return host;
@@ -254,6 +311,67 @@ public class AegisIdProperties {
 
         public void setReadTimeoutMillis(int readTimeoutMillis) {
             this.readTimeoutMillis = readTimeoutMillis;
+        }
+
+        public Pool getPool() {
+            return pool;
+        }
+
+        public void setPool(Pool pool) {
+            this.pool = pool == null ? new Pool() : pool;
+        }
+    }
+
+    /**
+     * Redis 连接池配置。
+     *
+     * <p>该配置只影响自动创建的客户端：Jedis 使用全部字段；Redisson 使用
+     * maxTotal 和 minIdle；Lettuce 默认使用共享单连接，不消费本节配置。
+     * 宿主应用如果自行提供连接池或客户端 Bean，应以宿主配置为准。</p>
+     */
+    public static class Pool {
+        /** 连接池最大对象数，包含活跃与空闲连接。 */
+        private int maxTotal = 64;
+
+        /** 连接池最大空闲对象数。超过该数量的空闲连接会被回收。 */
+        private int maxIdle = 16;
+
+        /** 连接池最小空闲对象数，用于减少突发补段时的建连开销。 */
+        private int minIdle = 1;
+
+        /**
+         * 校验连接池边界。
+         */
+        public void validate() {
+            if (maxTotal <= 0 || maxIdle < 0 || minIdle < 0
+                    || minIdle > maxTotal || maxIdle > maxTotal) {
+                throw new IllegalArgumentException(
+                        "aegis.id.pool bounds are invalid");
+            }
+        }
+
+        public int getMaxTotal() {
+            return maxTotal;
+        }
+
+        public void setMaxTotal(int maxTotal) {
+            this.maxTotal = maxTotal;
+        }
+
+        public int getMaxIdle() {
+            return maxIdle;
+        }
+
+        public void setMaxIdle(int maxIdle) {
+            this.maxIdle = maxIdle;
+        }
+
+        public int getMinIdle() {
+            return minIdle;
+        }
+
+        public void setMinIdle(int minIdle) {
+            this.minIdle = minIdle;
         }
     }
 
