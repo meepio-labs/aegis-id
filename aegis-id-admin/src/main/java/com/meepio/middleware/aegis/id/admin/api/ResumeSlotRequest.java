@@ -14,9 +14,16 @@ public final class ResumeSlotRequest extends AdminOperationRequest {
     /** 必须精确等于 RESUME_SLOT。 */
     private String confirmText;
 
+    /** 已审批通过的内置审批单 ID；执行时一次性消费，不能复用。 */
+    private String approvalId;
+
     public void validate() {
         requireReason();
         requireConfirmation(approved, confirmText, "RESUME_SLOT");
+        if (isBlank(approvalId)) {
+            throw new IllegalArgumentException(
+                    "approvalId must not be blank for RESUME_SLOT");
+        }
     }
 
     public boolean isApproved() {
@@ -33,5 +40,13 @@ public final class ResumeSlotRequest extends AdminOperationRequest {
 
     public void setConfirmText(String confirmText) {
         this.confirmText = confirmText;
+    }
+
+    public String getApprovalId() {
+        return approvalId;
+    }
+
+    public void setApprovalId(String approvalId) {
+        this.approvalId = approvalId;
     }
 }

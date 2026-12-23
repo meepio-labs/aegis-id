@@ -3,6 +3,10 @@ package com.meepio.middleware.aegis.id.admin.boot;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.InMemoryAdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.MyBatisAdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalStore;
+import com.meepio.middleware.aegis.id.admin.approval.InMemoryAdminApprovalStore;
+import com.meepio.middleware.aegis.id.admin.approval.MyBatisAdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
@@ -119,6 +123,43 @@ public class AegisIdAdminAutoConfiguration {
     }
 
     /**
+     * 默认审批存储。
+     *
+     * <p>宿主提供 MyBatis 会话与事务管理器时，审批证据自动持久化到
+     * {@code id_admin_approval_record}；缺少 DB 基础设施时退回内存实现，
+     * 仅适合演示。生产环境不应依赖内存审批记录。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(AdminApprovalStore.class)
+    public AdminApprovalStore adminApprovalStore(
+            AdminConsoleProperties properties,
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
+        properties.validateForEnabled();
+        SqlSessionTemplate sqlSessionTemplate = sqlSessionTemplateProvider.getIfAvailable();
+        PlatformTransactionManager transactionManager =
+                transactionManagerProvider.getIfAvailable();
+        if (sqlSessionTemplate != null && transactionManager != null) {
+            return new MyBatisAdminApprovalStore(sqlSessionTemplate,
+                    new TransactionTemplate(transactionManager));
+        }
+        return new InMemoryAdminApprovalStore(properties.getApprovalCapacity());
+    }
+
+    /**
+     * 内置审批服务。
+     *
+     * <p>该服务负责提交、审批、拒绝、撤销和一次性消费审批单。宿主可以替换
+     * 为公司审批平台适配，但必须保持安全不变量：审批人不能是发起人；
+     * 审批目标必须与高危操作完全匹配；APPROVED 只能被消费一次。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public AdminApprovalService adminApprovalService(AdminApprovalStore approvalStore) {
+        return new AdminApprovalService(approvalStore);
+    }
+
+    /**
      * 默认内存对账报告存储。
      *
      * <p>管理后台即使未开启定时对账，也需要保留手动对账结果，供值班
@@ -196,7 +237,8 @@ public class AegisIdAdminAutoConfiguration {
             ObjectProvider<AdminSecurityManager> securityManagerProvider,
             ObjectProvider<StrictContiguousIdService> strictServiceProvider,
             ObjectProvider<BusinessIdSampleReconciler> businessReconcilerProvider,
-            AdminAuditRecorder auditRecorder) {
+            AdminAuditRecorder auditRecorder,
+            AdminApprovalService approvalService) {
         properties.validateForEnabled();
         AdminSecurityManager securityManager = securityManagerProvider.getIfAvailable();
         if (securityManager == null) {
@@ -211,6 +253,7 @@ public class AegisIdAdminAutoConfiguration {
                 reconcilerProvider.getIfAvailable(),
                 reportStoreProvider.getIfAvailable(), securityManager,
                 strictServiceProvider.getIfAvailable(),
-                businessReconcilerProvider.getIfAvailable(), auditRecorder);
+                businessReconcilerProvider.getIfAvailable(), approvalService,
+                auditRecorder);
     }
 }

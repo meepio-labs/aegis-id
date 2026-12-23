@@ -14,9 +14,16 @@ public final class CloseSceneRequest extends AdminOperationRequest {
     /** 必须精确等于 CLOSE_SCENE，防止误提交。 */
     private String confirmText;
 
+    /** 已审批通过的内置审批单 ID；执行时一次性消费，不能复用。 */
+    private String approvalId;
+
     public void validate() {
         requireReason();
         requireConfirmation(approved, confirmText, "CLOSE_SCENE");
+        if (isBlank(approvalId)) {
+            throw new IllegalArgumentException(
+                    "approvalId must not be blank for CLOSE_SCENE");
+        }
     }
 
     public boolean isApproved() {
@@ -33,5 +40,13 @@ public final class CloseSceneRequest extends AdminOperationRequest {
 
     public void setConfirmText(String confirmText) {
         this.confirmText = confirmText;
+    }
+
+    public String getApprovalId() {
+        return approvalId;
+    }
+
+    public void setApprovalId(String approvalId) {
+        this.approvalId = approvalId;
     }
 }

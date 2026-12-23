@@ -250,7 +250,7 @@
   - TOKEN 模式内置静态 Token 管理器；
   - EXTERNAL 模式要求宿主提供自定义 SSO / RBAC 适配，缺失时启动失败。
 - 内置 `VIEWER / ONCALL / OPERATOR / ADMIN / AUDITOR` 角色和
-  `AdminPermission` 能力权限，覆盖场景、槽、range、alloc、对账和审计。
+  `AdminPermission` 能力权限，覆盖场景、槽、range、alloc、审批、对账和审计。
 - 查询场景、槽、range 授权、alloc 观测和操作审计。
 - 场景分页查询，支持 `mode / status / ownerApp` 过滤。
 - 查询场景下全部槽，按 `slotId` 升序返回。
@@ -269,6 +269,18 @@
   - 需要独立的 `AUDIT_EXPORT` 权限；
   - 导出动作自身记录 `SUBMITTED → SUCCESS / FAILED` 审计；
   - 成功审计 message 只记录导出行数，不记录 CSV 内容。
+- 内置审批流：
+  - 审批状态机为 `PENDING / APPROVED / REJECTED / CANCELED / CONSUMED`；
+  - 支持提交、通过、拒绝、撤销、单条查询和列表查询；
+  - 发起人与审批人必须分离，发起人不能审批自己的申请；
+  - 发起人只能撤销 `PENDING` 审批单；
+  - `APPROVED -> CONSUMED` 在底层高危动作前执行，且只能成功一次；
+  - 消费时操作类型、场景、槽和发起人必须完全匹配；
+  - 底层动作失败后审批单保持 `CONSUMED`，重试必须重新申请；
+  - 审批权限拆分为 `APPROVAL_READ / APPROVAL_REQUEST / APPROVAL_DECIDE`；
+  - 有 MyBatis 基础设施时自动持久化到 `id_admin_approval_record`；
+  - 无 DB 会话时退回容量受控的内存实现，只用于本地演示；
+  - 可通过 `AdminApprovalStore` SPI 替换为公司统一审批平台。
 - 查询接口把底层 null 结果映射为 404。
 - 所有写操作记录 `SUBMITTED → SUCCESS / FAILED` 审计。
 - 宿主提供 MyBatis 会话与事务管理器时，自动使用
@@ -279,13 +291,15 @@
 - 审计的 operator 与 principalSource 来自服务端认证主体；请求体 operator
   已废弃，不能伪造审计操作人。
 - 写操作权限不足返回 403，并记录 `ACCESS_DENIED:<PERMISSION>` 审计。
-- 创建场景要求 `confirmed=true`。
-- 恢复槽要求 `approved=true` 和 `RESUME_SLOT`。
-- 关闭场景要求 `approved=true` 和 `CLOSE_SCENE`。
+- 创建场景要求 `confirmed=true`，并携带已通过的 `approvalId`。
+- 恢复槽要求 `approved=true`、`RESUME_SLOT` 和已通过的 `approvalId`。
+- 关闭场景要求 `approved=true`、`CLOSE_SCENE` 和已通过的 `approvalId`。
 - DB_ONLY 提升要求 `entryIsolated=true`、`approved=true`、
-  `PROMOTE_DB_ONLY`、`expectedEpoch` 和 `safeAuthorizedEnd`。
-- 管理后台测试覆盖认证、403 授权拒绝、可信审计、确认协议、404、409、
-  对账行为、持久化审计快照和 CSV 导出。
+  `PROMOTE_DB_ONLY`、`expectedEpoch`、`safeAuthorizedEnd` 和已通过的
+  `approvalId`。
+- 管理后台测试覆盖认证、403 授权拒绝、可信审计、审批双人复核、审批复用
+  冲突、确认协议、404、409、对账行为、持久化审计快照、审批持久化和
+  CSV 导出。
 
 ### 服务形态
 
@@ -358,7 +372,7 @@
 | server | 8 个测试通过 |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
-| admin | 36 个测试通过（含持久化审计和 CSV 导出） |
+| admin | 54 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计和 CSV 导出） |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -443,7 +457,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 - 管理后台的对账报告页面；
 - 业务抽样对账报告的持久化和独立检索；
 - 重复、跳号、停滞和恢复延迟报表；
-- 自动把 CRITICAL 转换成冻结动作的审批流。
+- 自动把 CRITICAL 转换成冻结动作的审批流（内置审批服务已实现，自动触发尚未实现）。
 
 ### 管理后台 UI 与生产级权限
 
@@ -451,15 +465,15 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 
 - Web UI；
 - 公司 SSO / RBAC 的具体适配（安全 SPI 已提供）；
-- 审批流；
+- 公司统一审批平台的接入适配（内置审批 API 与存储 SPI 已提供）；
 - 异步审计导出任务和长周期留存治理；
 - 批量巡检、容量报表和告警工作台；
-- 高危操作的二次审批和分权执行。
+- 审批待办页面和更多高危动作的审批编排。
 
 ### 严格连号
 
 `STRICT_CONTIGUOUS` 独立串行链路已实现，包含独立序列表、事务绑定发号和通用号段路径隔离。
-尚未实现的是业务事务模板封装、严格连号审批流和专属控制台页面。
+尚未实现的是业务事务模板封装、严格连号专属接入向导和控制台页面。
 
 ### 服务形态与注册中心适配
 
@@ -499,6 +513,6 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。
-8. 管理后台完成 SSO / RBAC、审批流、资源级隔离和异步审计导出能力。
+8. 管理后台完成 SSO / RBAC、公司审批平台适配、资源级隔离和异步审计导出能力。
 
 在这些项完成前，当前版本的定位是协议验证和集成开发基线。

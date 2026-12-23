@@ -304,6 +304,7 @@ aegis:
         role: ADMIN
         source-type: LOCAL_TOKEN
       audit-capacity: 500
+      approval-capacity: 1000
       reconciliation-capacity: 1000
 ```
 
@@ -339,7 +340,8 @@ public AdminSecurityManager adminSecurityManager() {
 
 `EXTERNAL` 模式不要求静态 Token，但如果没有安全管理器 Bean，应用启动会失败；
 不会静默退回无鉴权。内置能力权限包括场景读写、槽读写、冻结、恢复、
-DB_ONLY 提升、range / alloc / 对账 / 审计查询 / 审计导出。内置
+DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审计查询 /
+审计导出。内置
 `VIEWER / ONCALL / OPERATOR / ADMIN / AUDITOR` 角色只是权限打包，公司 RBAC
 可以在自定义安全管理器中
 直接判断权限点。
@@ -353,6 +355,49 @@ DB_ONLY 提升、range / alloc / 对账 / 审计查询 / 审计导出。内置
 | 槽操作 | 冻结、恢复、提升 DB_ONLY |
 | 对账 | 单槽只读对账、业务 ID 抽样对账、最近执行记录列表、单条执行记录详情 |
 | 审计 | 审计列表、单条审计详情、CSV 导出 |
+| 审批 | 审批提交、通过、拒绝、撤销、单条查询、列表查询 |
+
+### 内置审批流
+
+当前内置审批流覆盖已经实现的高危动作：`CREATE_SCENE`、`RESUME_SLOT`、
+`CLOSE_SCENE` 和 `PROMOTE_DB_ONLY`。审批单状态为：
+
+```text
+PENDING → APPROVED → CONSUMED
+PENDING → REJECTED
+PENDING → CANCELED
+```
+
+执行协议：
+
+1. 发起人调用 `POST /api/approvals` 创建审批单。审批单必须包含
+   `operationType`、`sceneId`、`slotId`（槽级操作必填）、`reason` 和
+   `targetSnapshot`；`targetSnapshot` 是事后解释目标状态的证据。
+2. 另一个主体调用 approve / reject。发起人不能审批自己的申请。
+3. 审批通过后，发起人执行原高危请求，并携带同一个 `approvalId`。
+4. 控制面在执行底层动作前消费审批单，校验操作类型、场景、槽和发起人。
+5. `APPROVED -> CONSUMED` 只能成功一次；审批单不能复用。
+6. 底层动作失败时审批单保持 `CONSUMED`，如需重试必须重新申请。
+7. 发起人只能撤销 `PENDING` 审批单；REJECTED / CANCELED / CONSUMED 是终态证据。
+
+审批 API：
+
+```text
+POST /api/approvals
+POST /api/approvals/{approvalId}/approve
+POST /api/approvals/{approvalId}/reject
+POST /api/approvals/{approvalId}/cancel
+GET  /api/approvals/{approvalId}
+GET  /api/approvals
+```
+
+权限拆分为 `APPROVAL_READ`、`APPROVAL_REQUEST` 和 `APPROVAL_DECIDE`。
+`ONCALL` 只能查看和发起，`OPERATOR` / `ADMIN` 才能决策；这保证“发起”和
+“审批”至少由两个不同主体完成。
+
+有 MyBatis 基础设施时，审批记录自动持久化到 `id_admin_approval_record`；
+没有 DB 会话时退回容量受控的内存实现，只适合本地演示。生产环境建议
+使用 MyBatis 实现，或通过 `AdminApprovalStore` SPI 接入公司统一审批平台。
 
 ### 审计持久化与导出
 
@@ -401,8 +446,9 @@ alloc 观测解释；`STRICT_CONTIGUOUS` 场景要求 `slot=0`，且 sequence �
 `ReconciliationReportStore` 的历史表；发现 CRITICAL 也不会自动冻结槽或提升
 epoch。
 
-高危操作有显式防护：创建必须确认 SLA；恢复、关闭和 DB_ONLY 提升要求
-`approved` 与精确 `confirmText`；DB_ONLY 提升还必须确认旧入口已隔离，并携带
+高危操作有显式防护：创建必须确认 SLA；创建、恢复、关闭和 DB_ONLY 提升要求
+已通过且未被消费的内置审批单 `approvalId`；恢复、关闭和 DB_ONLY 提升还要求
+`approved` 与精确 `confirmText`；DB_ONLY 提升必须确认旧入口已隔离，并携带
 `expectedEpoch` 和安全前沿。写操作会记录 `SUBMITTED / SUCCESS / FAILED` 审计。
 审计中的 operator 和 principalSource 来自服务端认证主体；请求体中的
 `operator` 字段已废弃，不再参与权限判断，也不能伪造审计操作人。写权限不足
@@ -412,8 +458,10 @@ epoch。
 内存环形缓冲，只适合演示和最小运维，生产必须提供 DB 基础设施或自定义
 `AdminAuditRecorder`。对账执行记录在 `MYBATIS_REDIS` 后端会自动写入
 `id_reconciliation_execution` / `id_reconciliation_issue` 两张表，服务重启后
-仍可查询；`MEMORY` 后端仍使用内存实现。本模块已提供 SSO / RBAC 接入 SPI，
-但公司 SSO 适配、审批流、异步导出任务和管理后台 UI 仍需宿主或平台侧实现。
+仍可查询；审批记录同样在 `MYBATIS_REDIS` 后端自动写入
+`id_admin_approval_record`。本模块已提供 SSO / RBAC 和审批存储 SPI，
+但公司 SSO 适配、公司统一审批平台适配、异步导出任务和管理后台 UI
+仍需宿主或平台侧实现。
 
 DDL：
 
@@ -658,7 +706,7 @@ mvn -o test
 - Jedis / Lettuce / Redisson 适配器的 Cluster、Sentinel、代理和公司统一 Redis SDK 接入（当前适配器仅支持单机 Redis 自动装配）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
 - 管理后台 UI 和重复 / 跳号 / 停滞报表（单槽对账历史已支持 DB 持久化，业务抽样对账当前仅提供实时 API）
-- 管理后台 SSO / RBAC / 审批流和异步审计导出任务
+- 管理后台 UI、公司 SSO / RBAC 具体适配、公司统一审批平台适配和异步审计导出任务
 - 完整故障注入演练
 - gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练
 

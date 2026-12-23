@@ -46,6 +46,19 @@ public final class AdminApiExceptionHandler {
         return new ErrorResponse("INVALID_ARGUMENT", ex.getMessage());
     }
 
+    /**
+     * 映射状态冲突。
+     *
+     * <p>审批单已决策、已消费、并发 CAS 失败等场景不能被客户端简单重试；
+     * 必须重新读取当前状态并按新证据决策。</p>
+     */
+    @ExceptionHandler(IllegalStateException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    @ResponseBody
+    public ErrorResponse conflict(IllegalStateException ex) {
+        return new ErrorResponse("CONFLICT", ex.getMessage());
+    }
+
     @ExceptionHandler(AdminReconciliationUnavailableException.class)
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
     @ResponseBody

@@ -29,6 +29,9 @@ public final class PromoteDbOnlyRequest extends AdminOperationRequest {
     /** 必须精确等于 PROMOTE_DB_ONLY。 */
     private String confirmText;
 
+    /** 已审批通过的内置审批单 ID；执行时一次性消费，不能复用。 */
+    private String approvalId;
+
     public void validate() {
         requireReason();
         if (expectedEpoch < 0) {
@@ -43,6 +46,10 @@ public final class PromoteDbOnlyRequest extends AdminOperationRequest {
                     "entryIsolated must be true before promoting epoch");
         }
         requireConfirmation(approved, confirmText, "PROMOTE_DB_ONLY");
+        if (isBlank(approvalId)) {
+            throw new IllegalArgumentException(
+                    "approvalId must not be blank for PROMOTE_DB_ONLY");
+        }
     }
 
     public long getExpectedEpoch() {
@@ -83,5 +90,13 @@ public final class PromoteDbOnlyRequest extends AdminOperationRequest {
 
     public void setConfirmText(String confirmText) {
         this.confirmText = confirmText;
+    }
+
+    public String getApprovalId() {
+        return approvalId;
+    }
+
+    public void setApprovalId(String approvalId) {
+        this.approvalId = approvalId;
     }
 }
