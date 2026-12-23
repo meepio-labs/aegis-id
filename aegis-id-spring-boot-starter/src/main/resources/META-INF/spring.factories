@@ -1,2 +1,5 @@
 org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
-  com.meepio.middleware.aegis.id.boot.AegisIdAutoConfiguration
+com.meepio.middleware.aegis.id.boot.AegisIdAutoConfiguration,\
+com.meepio.middleware.aegis.id.boot.AegisIdHealthAutoConfiguration,\
+com.meepio.middleware.aegis.id.boot.AegisIdBoot4HealthAutoConfiguration,\
+com.meepio.middleware.aegis.id.boot.AegisIdMetricsAutoConfiguration

@@ -3,8 +3,11 @@ package com.meepio.middleware.aegis.id.boot;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
+import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.redis.InMemoryRedisScriptExecutor;
 import com.meepio.middleware.aegis.id.redis.SocketRedisScriptExecutor;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.After;
@@ -23,13 +26,16 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Spring Boot 自动装配测试。
@@ -107,6 +113,93 @@ public class AegisIdAutoConfigurationTest {
         assertNotNull(executor);
     }
 
+    @Test
+    public void shouldExposeReadOnlyHealthWithoutTarget() throws Exception {
+        context = run(HealthConfiguration.class, "aegis.id.backend=MEMORY");
+
+        // 健康检查需要同时兼容 Boot 2/3 的 actuate.health 和 Boot 4 的
+        // health.contributor API。测试使用反射读取结果，避免测试源码绑定
+        // 单一 Spring Boot 版本的类型。
+        Object indicator = context.getBean("aegisIdHealthIndicator");
+        Object health = invokeHealth(indicator);
+
+        assertEquals("UP", readStatusCode(health));
+        assertEquals("MEMORY", readDetails(health).get("backend"));
+        assertEquals(Boolean.FALSE, readDetails(health).get("targetConfigured"));
+    }
+
+    /**
+     * 调用任意 Boot 版本健康指示器的 health() 方法。
+     *
+     * @param indicator 自动装配出的健康指示器
+     * @return 对应版本的 Health 对象
+     */
+    private Object invokeHealth(Object indicator) throws Exception {
+        Method method = indicator.getClass().getMethod("health");
+        return method.invoke(indicator);
+    }
+
+    /**
+     * 读取任意 Boot 版本 Health 的状态码。
+     *
+     * @param health 健康结果
+     * @return UP / DOWN / OUT_OF_SERVICE 字符串
+     */
+    private String readStatusCode(Object health) throws Exception {
+        Object status = health.getClass().getMethod("getStatus").invoke(health);
+        return String.valueOf(status.getClass().getMethod("getCode").invoke(status));
+    }
+
+    /**
+     * 读取任意 Boot 版本 Health 的详情。
+     *
+     * @param health 健康结果
+     * @return 详情 map
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> readDetails(Object health) throws Exception {
+        return (Map<String, Object>) health.getClass()
+                .getMethod("getDetails")
+                .invoke(health);
+    }
+
+    @Test
+    public void shouldWrapNextIdWithMicrometerMetrics() {
+        context = run(MetricsConfiguration.class, "aegis.id.backend=MEMORY");
+
+        AegisIdService service = context.getBean(AegisIdService.class);
+        service.createScene("metrics-order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "app");
+        service.createSlot("metrics-order", 3, 1L, 1L, "owner");
+        service.authorize("metrics-order", 3, "metrics-range-001", 1000L,
+                "owner", "metrics-fingerprint");
+        assertEquals(3L << 55, service.nextId("metrics-order", 3));
+
+        MeterRegistry registry = context.getBean(SimpleMeterRegistry.class);
+        assertEquals(1.0, registry.get("aegis.id.next.result")
+                .tag("result", "success").counter().count(), 0.0);
+        assertEquals(1L, registry.get("aegis.id.next.duration").timer().count());
+    }
+
+    @Test
+    public void shouldStartScheduledReconciliationWhenExplicitlyEnabled() {
+        context = run(MybatisRedisTestConfiguration.class,
+                "aegis.id.backend=MYBATIS_REDIS",
+                "aegis.id.consumer=starter-reconciliation-test",
+                "aegis.id.intent-directory=" + System.getProperty("java.io.tmpdir")
+                        + "/aegis-id-starter-reconciliation-test-intents",
+                "aegis.id.reconciliation.enabled=true",
+                "aegis.id.reconciliation.initial-delay-millis=3600000",
+                "aegis.id.reconciliation.period-millis=3600000",
+                "aegis.id.reconciliation.targets[0].scene-id=layered-order",
+                "aegis.id.reconciliation.targets[0].slot-id=3");
+
+        assertNotNull(context.getBean(SegmentReconciler.class));
+        assertTrue(context.getBean(
+                com.meepio.middleware.aegis.id.core.reconcile.ScheduledReconciliationService.class)
+                .isStarted());
+    }
+
     private static ConfigurableApplicationContext run(Class<?> configuration,
             String... properties) {
         SpringApplication application = new SpringApplication(configuration);
@@ -125,6 +218,32 @@ public class AegisIdAutoConfigurationTest {
     @Configuration
     @ImportAutoConfiguration(AegisIdAutoConfiguration.class)
     static class EmptyConfiguration {
+    }
+
+    /**
+     * 健康检查测试配置：同时引入核心装配和两套健康自动装配。
+     *
+     * <p>Boot 2/3 与 Boot 4 的健康 API 不同。测试通过条件装配自动选择
+     * 当前 classpath 上可用的那套适配器。</p>
+     */
+    @Configuration
+    @ImportAutoConfiguration({AegisIdAutoConfiguration.class,
+            AegisIdHealthAutoConfiguration.class,
+            AegisIdBoot4HealthAutoConfiguration.class})
+    static class HealthConfiguration {
+    }
+
+    /**
+     * 指标测试配置：提供最小 Micrometer Registry，验证 nextId 自动埋点。
+     */
+    @Configuration
+    @ImportAutoConfiguration({AegisIdAutoConfiguration.class,
+            AegisIdMetricsAutoConfiguration.class})
+    static class MetricsConfiguration {
+        @Bean
+        public SimpleMeterRegistry simpleMeterRegistry() {
+            return new SimpleMeterRegistry();
+        }
     }
 
     /**

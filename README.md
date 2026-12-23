@@ -121,6 +121,62 @@ Sentinel，只适合最小集成和低频验证。
 生产环境建议提供自定义 `RedisScriptExecutor` Bean，接入宿主应用已有的 Jedis /
 Lettuce / Redisson 或公司统一 Redis 客户端。
 
+## 运行观测与优雅调度
+
+starter 预留了三类微服务基础能力，均按可选依赖装配，不会强制业务引入
+Actuator 或 Micrometer。
+
+### 健康检查
+
+宿主应用引入健康端点依赖后，starter 会注册 `aegisId` `HealthIndicator`。
+Boot 2 / Boot 3 使用 `spring-boot-actuator`；Boot 4 使用新的
+`spring-boot-health` 模块。starter 会按 classpath 自动选择适配器。
+健康检查只读，不会调用 `nextId` 消耗号码。
+
+```yaml
+aegis:
+  id:
+    health:
+      enabled: true
+      scene-id: order
+      slot-id: 3
+```
+
+配置目标后会读取 DB 场景、槽状态和 Redis 安装状态；`FROZEN` / `CLOSED`
+返回 `OUT_OF_SERVICE`，读取异常返回 `DOWN`。未配置目标时返回进程装配信息，
+适合本地开发；生产 readiness 建议配置真实目标。
+
+### Micrometer 指标
+
+宿主应用提供 `MeterRegistry` 后，`AegisIdService` 会自动被装饰为带指标代理：
+
+| 指标 | 语义 |
+| --- | --- |
+| `aegis.id.next.result`，`result=success/error` | 本地 `nextId` 成功 / 失败次数 |
+| `aegis.id.next.duration` | 本地 `nextId` 耗时分布 |
+
+指标只包裹热路径 `nextId`，管理面低频接口不额外埋点，避免稀释发号链路数据。
+
+### 定时对账
+
+定时对账默认关闭，只在少量控制面实例显式开启，避免所有业务实例重复扫描同一
+scene + slot：
+
+```yaml
+aegis:
+  id:
+    reconciliation:
+      enabled: true
+      initial-delay-millis: 30000
+      period-millis: 60000
+      targets:
+        - scene-id: order
+          slot-id: 3
+```
+
+调度由 `SmartLifecycle` 管理：容器刷新完成后启动，关闭时先取消后续任务，再
+关闭线程池。对账器本身仍保持只读，发现 CRITICAL 不会自动修改状态。
+
 ## 管理控制面 API
 
 `aegis-id-admin` 提供最小控制面，默认关闭。业务应用引入该模块并已有
@@ -250,7 +306,7 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 官方适配器（当前有内置 Socket 最小适配器，但不支持连接池、Cluster、Sentinel）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- 定时对账自动装配、管理后台 UI 和监控指标上报
+- 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表
 - 管理后台 SSO / RBAC / 审批流和持久化审计
 - `STRICT_CONTIGUOUS` 独立串行链路
 - 完整故障注入演练

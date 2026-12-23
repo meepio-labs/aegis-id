@@ -35,6 +35,47 @@
             <artifactId>spring-boot-autoconfigure</artifactId>
             <scope>provided</scope>
         </dependency>
+        <!--
+            健康检查只在宿主应用引入 spring-boot-actuator 时生效。
+            使用 optional 避免把 Actuator 强行传递给所有业务应用。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-actuator</artifactId>
+            <!--
+                Boot 4 的 actuator 模块不再包含旧版 Health API。为了让同一个
+                starter 同时保留 Boot 2/3 与 Boot 4 适配器，这里固定使用 2.7
+                的旧 API 编译旧适配器；Boot 4 适配器改用 spring-boot-health。
+            -->
+            <version>2.7.18</version>
+            <optional>true</optional>
+        </dependency>
+        <!--
+            Spring Boot 4 将 Health / HealthIndicator 等 API 从
+            spring-boot-actuator 拆分到 spring-boot-health 模块。
+            Boot 2 / Boot 3 的 BOM 中没有该模块，依赖在旧版本下不会解析；
+            Boot 4 编译必须依赖它。仍然保持 optional，确保健康检查能力
+            只在宿主应用主动引入健康端点相关依赖时才生效。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-health</artifactId>
+            <!--
+                Boot 2 / Boot 3 的 BOM 不管理该模块，这里显式固定 4.2.1。
+                该依赖只用于编译 Boot 4 适配器，且保持 optional，不会传递给宿主应用。
+            -->
+            <version>4.2.1</version>
+            <optional>true</optional>
+        </dependency>
+        <!--
+            指标装饰器只在宿主应用提供 MeterRegistry 时生效。
+            optional 保证未接入 Micrometer 的存量应用仍然零额外依赖。
+        -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.mybatis</groupId>
             <artifactId>mybatis-spring</artifactId>
