@@ -64,6 +64,23 @@
 - 当前段消耗过半时预取下一段。
 - 同槽 pending allocation 只允许一个，重试复用原 `alloc_id`。
 
+### 协议级故障演练
+
+- 新增 `aegis-id-drill` 模块，提供确定性故障注入工具：
+  - `FaultInjectionAuthority`：模拟 DB authorize 提交前失败 / 提交后响应丢失；
+  - `FaultInjectionSegmentAllocator`：模拟 Redis allocate / install 请求未达
+    或写入成功后响应丢失；
+  - `ReplayingSegmentAllocator`：记录成功写入并回退最后一次 allocate，
+    模拟 Redis 主从切换后新主缺失未复制写入。
+- 已固化为可重复测试的关键场景：
+  - DB authorize 响应丢失后复用 `range_id`，DB 幂等返回原授权；
+  - Redis allocate 响应丢失后复用 `alloc_id`，cursor 不重复推进；
+  - JVM 重启后恢复未确认 alloc，恢复批次只审计、不重新消费；
+  - Redis 回退后对账输出 `REDIS_ALLOC_MISSING` CRITICAL，随后冻结并提升
+    epoch，旧 range 重放被拒绝；
+  - 多实例并发补段时 ID 不重叠，允许双缓冲预取产生尾部跳号；
+  - sequence 接近容量上限时授权和拆段停止，禁止回绕。
+
 ### 对账与告警
 
 - `SegmentState` 槽级 Redis 快照模型，包含身份、epoch、routeVersion、
@@ -240,6 +257,7 @@
 | redis | 6 个测试通过（含 Socket + RESP 协议测试） |
 | spring | 编译通过 |
 | spring-boot-starter | 7 个自动装配测试通过 |
+| drill | 6 个协议故障演练通过 |
 | registry-api | 8 个测试通过 |
 | server | 8 个测试通过 |
 | client | 19 个测试通过 |
@@ -350,16 +368,13 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 
 ### 故障注入
 
-尚未完整演练：
+协议级确定性演练已进入 CI，覆盖 DB / Redis 响应丢失、Redis 状态回退、
+重启恢复、并发补段和 sequence 容量上限。尚未完成真实基础设施演练：
 
-- DB 提交但响应丢失；
-- Redis 写成功但响应丢失；
-- Redis 主从切换与状态回退；
-- 旧主复活；
-- 全量实例同时补段；
-- 容器强杀；
+- 真实 DB 提交但响应丢失、主从切换和连接池异常；
+- 真实 Redis 写成功但响应丢失、主从切换、复制延迟与旧主复活；
+- 容器强杀、网络分区和全量实例同时补段；
 - 槽迁移中途宕机；
-- sequence 接近上限；
 - 严格连号链路不可用。
 
 ## 上线前必须完成
@@ -368,7 +383,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 2. 用真实 Redis 验证 Lua 脚本和 Cluster hash tag。
 3. 完成入口隔离编排和从 DB_ONLY 恢复 NORMAL 的受控流程。
 4. 实现管理后台 UI、对账记录持久化和生产级告警报表。
-5. 完成上述故障注入演练。
+5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。
 8. 管理后台完成 SSO / RBAC、审批流、持久化审计和场景列表能力。

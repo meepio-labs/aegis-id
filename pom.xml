@@ -56,6 +56,7 @@
 
     <modules>
         <module>aegis-id-core</module>
+        <module>aegis-id-drill</module>
         <module>aegis-id-mybatis</module>
         <module>aegis-id-redis</module>
         <module>aegis-id-spring</module>
