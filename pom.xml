@@ -37,6 +37,11 @@
         <mybatis-spring.version>2.1.2</mybatis-spring.version>
         <logback.version>1.2.13</logback.version>
         <junit.version>4.13.2</junit.version>
+        <!-- Redis 客户端适配器的最低兼容版本集合。三者均保持 Java 8 字节码兼容。 -->
+        <jedis.version>4.4.8</jedis.version>
+        <lettuce.version>6.5.5.RELEASE</lettuce.version>
+        <redisson.version>3.27.2</redisson.version>
+        <mockito.version>4.11.0</mockito.version>
         <!--
             默认构建目录仍使用 Maven 标准的 target/。boot-3 / boot-4 profile
             会覆盖为独立目录，避免在同一台机器上切换 Spring 大版本后复用
@@ -59,6 +64,9 @@
         <module>aegis-id-drill</module>
         <module>aegis-id-mybatis</module>
         <module>aegis-id-redis</module>
+        <module>aegis-id-redis-jedis</module>
+        <module>aegis-id-redis-lettuce</module>
+        <module>aegis-id-redis-redisson</module>
         <module>aegis-id-spring</module>
         <module>aegis-id-spring-boot-starter</module>
         <module>aegis-id-registry-api</module>
@@ -98,6 +106,27 @@
                 <groupId>junit</groupId>
                 <artifactId>junit</artifactId>
                 <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>redis.clients</groupId>
+                <artifactId>jedis</artifactId>
+                <version>${jedis.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.lettuce</groupId>
+                <artifactId>lettuce-core</artifactId>
+                <version>${lettuce.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.redisson</groupId>
+                <artifactId>redisson</artifactId>
+                <version>${redisson.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.mockito</groupId>
+                <artifactId>mockito-core</artifactId>
+                <version>${mockito.version}</version>
                 <scope>test</scope>
             </dependency>
         </dependencies>

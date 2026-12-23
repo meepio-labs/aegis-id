@@ -37,6 +37,9 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-drill` | 协议级确定性故障演练：DB / Redis 响应丢失、Redis 回退、重启恢复、并发补段和序列耗尽 |
 | `aegis-id-mybatis` | MyBatis DB 权威实现，附 H2 / MySQL DDL |
 | `aegis-id-redis` | Redis Lua 原子 install / allocate / get，内置 Socket + RESP 最小执行器，并支持自定义客户端适配 |
+| `aegis-id-redis-jedis` | Jedis 连接池适配器，默认单机 Redis，自动复用宿主 `JedisPool` |
+| `aegis-id-redis-lettuce` | Lettuce 适配器，默认单机 Redis，自动复用宿主 `RedisClient` / `StatefulRedisConnection` / `RedisCommands` |
+| `aegis-id-redis-redisson` | Redisson 适配器，默认单机 Redis，自动复用宿主 `RedissonClient` / `RScript` |
 | `aegis-id-spring` | 纯 Spring 装配 |
 | `aegis-id-spring-boot-starter` | Spring Boot 2 / 3 / 4 自动装配 |
 | `aegis-id-registry-api` | 注册中心中性 SPI：实例模型、注册客户端、端点选择器和内存 / 轮询实现 |
@@ -128,12 +131,17 @@ aegis:
     alloc-batch-size: 1000
     intent-directory: /var/lib/demo/aegis-id-intents
     redis:
+      client: socket
       host: 127.0.0.1
       port: 6379
       password: secret
       database: 0
       connect-timeout-millis: 2000
       read-timeout-millis: 2000
+      pool:
+        max-total: 64
+        max-idle: 16
+        min-idle: 1
 ```
 
 该模式需要业务应用提供：
@@ -148,6 +156,69 @@ Sentinel，只适合最小集成和低频验证。
 
 生产环境建议提供自定义 `RedisScriptExecutor` Bean，接入宿主应用已有的 Jedis /
 Lettuce / Redisson 或公司统一 Redis 客户端。
+
+### Redis 客户端选择
+
+`aegis.id.redis.client` 决定自动创建的执行器：
+
+| 取值 | 自动创建内容 | 适用场景 |
+| --- | --- | --- |
+| `socket` | 内置短连接 `SocketRedisScriptExecutor` | 最小集成、低频验证、无第三方 Redis 客户端依赖 |
+| `jedis` | `JedisPool` + `JedisRedisScriptExecutor` | 已使用或接受 Jedis 连接池的单机 Redis |
+| `lettuce` | `RedisClient` / `StatefulRedisConnection` + `LettuceRedisScriptExecutor` | 已使用或接受 Lettuce / Netty 的单机 Redis |
+| `redisson` | `RedissonClient` + `RedissonRedisScriptExecutor` | 已使用或接受 Redisson 连接管理的单机 Redis |
+
+连接池参数：
+
+```yaml
+aegis:
+  id:
+    redis:
+      client: jedis
+      host: 127.0.0.1
+      port: 6379
+      pool:
+        max-total: 64
+        max-idle: 16
+        min-idle: 1
+```
+
+连接池字段对不同客户端的生效范围不同：Jedis 使用全部字段；Redisson 使用
+`max-total` 和 `min-idle`；Lettuce 默认使用共享单连接，不消费连接池配置。
+
+使用示例：
+
+```xml
+<dependency>
+    <groupId>com.meepio.middleware</groupId>
+    <artifactId>aegis-id-redis-jedis</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+```xml
+<dependency>
+    <groupId>com.meepio.middleware</groupId>
+    <artifactId>aegis-id-redis-lettuce</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+```xml
+<dependency>
+    <groupId>com.meepio.middleware</groupId>
+    <artifactId>aegis-id-redis-redisson</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+选择 `jedis / lettuce / redisson` 时必须引入对应适配器模块。自定义
+`RedisScriptExecutor` Bean 仍然优先，宿主已有的 `JedisPool`、
+`RedisCommands` 或 `RScript` 也会被优先复用，避免重复建连。
+
+当前三个适配器的自动装配只覆盖单机 Redis；Cluster、Sentinel、代理或公司统一
+Redis SDK 请继续提供自定义 `RedisScriptExecutor`。适配器只负责连接与传输，
+不改写 `RedisScripts` 常量，也不改变 DB / Redis 的正确性边界。
 
 ## 运行观测与优雅调度
 
@@ -472,7 +543,7 @@ mvn -o test
 
 本版本尚未提供：
 
-- Jedis / Lettuce / Redisson 官方适配器（当前有内置 Socket 最小适配器，但不支持连接池、Cluster、Sentinel）
+- Jedis / Lettuce / Redisson 适配器的 Cluster、Sentinel、代理和公司统一 Redis SDK 接入（当前适配器仅支持单机 Redis 自动装配）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
 - 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表（当前仅提供 API，对账记录已支持 DB 持久化）
 - 管理后台 SSO / RBAC / 审批流和持久化操作审计

@@ -56,6 +56,24 @@
   - get allocation 查询
 - sequence、epoch、route_version 使用十进制字符串比较和加法，避免 Lua number 超过 `2^53` 丢精度。
 - Redis Key 使用槽级 hash tag，保证 state 和 alloc Key 落在同一个 Cluster slot。
+- `aegis-id-redis-jedis`：
+  - 基于 `JedisPool` 的脚本执行器；
+  - 自动装配支持单机 Redis、AUTH、database、连接超时、读超时和连接池参数；
+  - 宿主提供 `JedisPool` 或自定义 `RedisScriptExecutor` 时优先复用宿主 Bean；
+  - 尚未自动装配 Cluster、Sentinel 和代理拓扑。
+- `aegis-id-redis-lettuce`：
+  - 基于 `RedisCommands` 的脚本执行器；
+  - 自动装配支持单机 Redis、AUTH、database 和读超时；
+  - 宿主提供 `RedisClient`、`StatefulRedisConnection`、`RedisCommands`
+    或自定义 `RedisScriptExecutor` 时优先复用宿主 Bean；
+  - 尚未自动装配 Cluster、Sentinel 和代理拓扑。
+- `aegis-id-redis-redisson`：
+  - 基于 `RScript` 的脚本执行器；
+  - 自动装配支持单机 Redis、AUTH、database、连接超时、读超时和
+    `max-total` / `min-idle` 连接池参数；
+  - 宿主提供 `RedissonClient`、`RScript` 或自定义 `RedisScriptExecutor`
+    时优先复用宿主 Bean；
+  - 尚未自动装配 Cluster、Sentinel 和代理拓扑。
 
 ### 严格连号独立链路
 
@@ -139,11 +157,17 @@
   - `DefaultSegmentAllocator(new RedisSegmentStore(...))`
   - `FileAllocationIntentStore`
   - `FileRangeAuthorizationIntentStore`
-  - 未提供自定义 `RedisScriptExecutor` 时，创建内置 Socket 执行器
+  - 未提供自定义 `RedisScriptExecutor` 时，按 `aegis.id.redis.client`
+    创建内置 Socket、Jedis、Lettuce 或 Redisson 执行器
   - `LayeredAegisIdService`
 - 用户自定义 Bean 可覆盖默认实现。
 - Boot 自动装配测试会真实绑定 `aegis.id.backend=MYBATIS_REDIS`，并验证默认 Socket
   执行器与自定义执行器的覆盖关系。
+- 三个 Redis 客户端适配器模块均提供自动装配测试，验证：
+  - `aegis.id.redis.client` 的选择；
+  - 宿主已有连接资源的优先复用；
+  - 自定义 `RedisScriptExecutor` 的优先级；
+  - 默认执行器和默认连接资源不会被重复创建。
 - 开启定时对账时，`MYBATIS_REDIS` 自动优先使用 DB 持久化报告存储；
   `MEMORY` 后端继续使用内存报告存储。
 
@@ -314,8 +338,8 @@ mvn -Pboot-4 test
 
 ### Redis 客户端适配
 
-内置 Socket 适配器已实现，可覆盖最小单机 Redis 集成；尚未提供 Jedis / Lettuce /
-Redisson 官方适配器。生产高性能或 Cluster 场景业务方需自行实现：
+内置 Socket 适配器和 Jedis / Lettuce / Redisson 单机适配器已实现。
+尚未提供以下场景的自动装配，生产使用时业务方需自行实现：
 
 ```java
 public interface RedisScriptExecutor {
@@ -329,6 +353,23 @@ public interface RedisScriptExecutor {
 - 保持 keys 顺序；
 - 不将 64 位边界转换为 double；
 - 对脚本执行异常统一包装为 `AegisIdException` 或等价错误。
+
+### Redis 客户端适配的边界
+
+三个适配器的自动装配当前只覆盖单机 Redis；以下拓扑和场景尚未实现：
+
+- Redis Cluster；
+- Sentinel；
+- 代理 / 统一 Redis 网关；
+- 公司统一 Redis SDK；
+- 动态拓扑变更与多机房路由。
+
+适配器只负责连接和命令传输，不改变以下边界：
+
+- `RedisScripts` 常量必须原样执行；
+- keys 顺序不得调整；
+- 64 位边界不得转换为 double；
+- 控制面仍以 DB 为权威，Redis 仍是可回退执行态。
 
 ### epoch 与 DB_ONLY 完整编排
 
@@ -400,7 +441,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 
 ## 上线前必须完成
 
-1. 提供并压测真实 Redis 客户端适配器。
+1. 为 Jedis / Lettuce / Redisson 适配器补充真实 Redis 压测和 Cluster / Sentinel / 代理拓扑支持。
 2. 用真实 Redis 验证 Lua 脚本和 Cluster hash tag。
 3. 完成入口隔离编排和从 DB_ONLY 恢复 NORMAL 的受控流程。
 4. 实现管理后台 UI 和生产级重复、跳号、停滞、恢复延迟报表。
