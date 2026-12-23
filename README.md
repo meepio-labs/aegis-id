@@ -46,7 +46,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-server` | 最小 REMOTE HTTP 数据面服务，可复用 starter 并注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
-| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账、持久化操作审计和审计导出 |
+| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账、CRITICAL 定时对账自动冻结、持久化操作审计和审计导出 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -281,7 +281,21 @@ aegis:
 ```
 
 调度由 `SmartLifecycle` 管理：容器刷新完成后启动，关闭时先取消后续任务，再
-关闭线程池。对账器本身仍保持只读，发现 CRITICAL 不会自动修改状态。
+关闭线程池。对账器本身保持只读；当应用同时启用 `aegis-id-admin` 和定时对账，
+且 `aegis.id.admin.auto-freeze.enabled=true`（默认 true）时，`ReconciliationJob`
+会把 CRITICAL 报告广播给自动冻结监听器：
+
+1. 读取 DB 权威槽状态；
+2. 槽已是 `FROZEN` 则跳过，避免重复递增 version；
+3. 尝试写入 `AUTO_FREEZE_SLOT` 的 `SUBMITTED` 审计；
+4. 执行 `freezeSlot` 止血；
+5. 写入 `SUCCESS / FAILED` 终态审计。
+
+自动冻结是安全止血动作，不需要审批；恢复 `NORMAL` 和提升 `DB_ONLY` 仍必须
+人工审批。`SUBMITTED` 审计失败不会阻断冻结，但异常会继续向外抛出，保证审计
+故障可见。对账执行失败、手动 `POST /api/reconciliations` 和业务抽样对账都不
+自动冻结。
+
 每次执行会生成带 `reportId` 的执行记录，包含开始 / 结束时间、状态、差异数量
 和结构化差异；默认保存在容量为 1000 的内存环形缓冲中。该记录是观测值，不是
 DB 权威状态，重启后会丢失，生产长期留存需要替换为持久化存储。
@@ -306,6 +320,8 @@ aegis:
       audit-capacity: 500
       approval-capacity: 1000
       reconciliation-capacity: 1000
+      auto-freeze:
+        enabled: true
 ```
 
 所有请求必须携带：
@@ -676,15 +692,18 @@ mvn -o test
 
 最近一次全量验证结果：
 
-- core：37 个测试（含对账器、业务 ID 抽样对账、执行记录、场景 / 槽查询与任务异常隔离）
+- core：41 个测试（含对账器、业务 ID 抽样对账、执行记录、场景 / 槽查询、多监听器异常隔离与任务异常隔离）
 - mybatis：22 个 H2 集成测试（含严格连号、场景 / 槽查询和对账报告持久化）
 - redis：6 个测试，包含 Socket + RESP 协议测试
-- spring-boot-starter：8 个自动装配测试（含 DB 对账存储和自定义存储覆盖）
+- redis-jedis：5 个自动装配与执行器测试
+- redis-lettuce：4 个自动装配与执行器测试
+- redis-redisson：4 个自动装配与执行器测试
+- spring-boot-starter：9 个自动装配测试（含 DB 对账存储、自定义存储覆盖和全量对账监听器组合）
 - registry-api：8 个注册中心 SPI 测试
 - server：8 个 REMOTE 数据面 / 注册生命周期测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
-- admin：36 个管理控制面测试（含业务抽样对账、持久化审计和 CSV 导出）
+- admin：65 个管理控制面测试（含业务抽样对账、持久化审计、CSV 导出和 CRITICAL 自动冻结）
 - drill：6 个协议故障演练测试
 - example：编译通过
 

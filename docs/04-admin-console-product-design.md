@@ -569,9 +569,49 @@ JVM 观测值
 当前实现边界：
 
 - 只提供 API，尚未提供页面；
-- 对账动作只读，发现 CRITICAL 不自动冻结槽或提升 epoch；
+- 手动对账和业务抽样对账保持只读，发现 CRITICAL 不自动提升 epoch；
 - 实时报告直接返回给调用方，操作审计记录触发者与结果；
 - 业务抽样报告尚未写入 `ReconciliationReportStore` 历史表。
+
+### 7.6.4 定时对账 CRITICAL 自动冻结
+
+定时对账链路与手动对账 API 分离。`SegmentReconciler` 本身仍只读；
+`ReconciliationJob` 生成报告后，会把报告广播给所有监听器。应用启用管理模块
+且 `aegis.id.admin.auto-freeze.enabled=true`（默认 true）时，自动冻结监听器
+执行以下安全闭环：
+
+```text
+定时对账发现 CRITICAL
+→ 读取 DB 权威槽状态
+→ 已 FROZEN：跳过
+→ 未 FROZEN：写 SUBMITTED 审计
+→ freezeSlot 停止新的授权和补段
+→ 写 SUCCESS / FAILED 审计
+→ 通知 / 指标继续暴露结果
+```
+
+产品语义：
+
+- CRITICAL 表示怀疑 Redis 回退、区间重叠或幂等协议被破坏；
+- 冻结是止血动作，不要求人工审批，目标是缩短重复风险窗口；
+- 恢复 NORMAL 和提升 DB_ONLY 仍必须人工审批，自动化不扩大到恢复动作；
+- 对账执行失败不自动冻结，避免把基础设施抖动放大为停发；
+- 手动 `POST /api/reconciliations` 和业务抽样对账不触发自动冻结；
+- 槽已冻结时跳过，避免重复递增 version；
+- `SUBMITTED` 审计失败不阻断冻结，但异常继续向外抛出，保证审计故障可见；
+- 审计 operator 固定为 `aegis-id-reconciler`，principalSource 为 `SYSTEM_AUTO`，
+  与人类管理员操作区分。
+
+配置项：
+
+```yaml
+aegis:
+  id:
+    admin:
+      enabled: true
+      auto-freeze:
+        enabled: true
+```
 
 ## 7.7 审计中心
 
@@ -834,6 +874,7 @@ DB 条件更新 epoch = epoch + 1
 | 创建场景 | 需要 |
 | 冻结补段 | 不需要，值班可执行 |
 | 冻结槽 | 不需要，值班可执行，但需事后登记 |
+| CRITICAL 定时对账自动冻结 | 不需要，系统账号自动执行并写审计 |
 | 提升 epoch | 需要 |
 | 进入 DB_ONLY | 需要 |
 | 退出 DB_ONLY | 需要 |
@@ -932,6 +973,8 @@ GET    /api/approvals
 `reportId`、执行状态、耗时、差异数量和结构化差异写入执行记录。`GET` 两个
 接口用于查询最近执行历史和单次详情。`MYBATIS_REDIS` 后端默认写入 DB
 持久化存储；`MEMORY` 后端使用进程内环形缓冲，仅用于最小演示和测试。
+该手动入口不触发自动冻结；只有定时对账链路会把 CRITICAL 报告交给自动冻结
+监听器。
 
 `POST /api/business-reconciliations` 是平台 vs 业务落库的只读抽样对账接口。
 它要求宿主提供 `BusinessIdSampleReader`，请求必须包含 `sceneId`、

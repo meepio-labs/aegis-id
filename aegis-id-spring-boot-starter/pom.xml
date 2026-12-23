@@ -112,5 +112,15 @@
             <artifactId>junit</artifactId>
             <scope>test</scope>
         </dependency>
+        <!--
+            仅测试使用：自动装配测试需要检查私有装配链路，确保多个
+            ReconciliationAlertListener 确实进入 Composite，而不是只验证
+            BeanDefinition 存在。
+        -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 </project>
