@@ -463,6 +463,47 @@ JVM 观测值
 | count | 废弃数量 |
 | operator | 操作人或系统 |
 
+### 7.4.4 当前已实现的事件 API
+
+当前工程先落地“最小事件中心 API”，不是完整页面。已实现能力：
+
+- 定时对账发现 CRITICAL 时自动创建 P0 事件；
+- 使用来源指纹 `SHA-256(RECONCILIATION|sceneId|slotId|checkedAtMillis)`
+  保证同一份报告重放幂等；
+- 按稳定错误码推荐 `MANUAL_REVIEW`、`PROMOTE_DB_ONLY` 或
+  `RESUME_SLOT` 审批类型；
+- 事件存储支持内存实现与 MyBatis 持久化实现，可通过 `AdminIncidentStore`
+  SPI 替换；
+- 外部工单通过 `AdminIncidentTicketPublisher` SPI 尽力联动；
+- 提供事件列表、详情、值班接手和关闭 API；
+- 接手与关闭写操作审计，操作人来自服务端认证主体。
+
+当前 API：
+
+```text
+GET  /api/incidents
+GET  /api/incidents/{eventId}
+POST /api/incidents/{eventId}/acknowledge
+POST /api/incidents/{eventId}/close
+```
+
+事件状态当前只暴露：
+
+```text
+OPEN → PROCESSING → CLOSED
+```
+
+设计中的 `MITIGATED` 暂不暴露，避免把“槽已冻结”和“业务影响已消除”混为
+一个状态。接手只表示值班开始处理，关闭只表示事件证据链归档；两者都不执行
+槽恢复、epoch 提升或 DB_ONLY 切换。
+
+推荐动作只展示，不自动创建、审批或执行恢复单。页面后续可以把推荐动作
+跳转到已有审批表单，但必须要求值班人员重新读取实时权威状态并提交原因。
+
+工单联动是 best-effort：事件创建先落库，工单发布失败时记录 `FAILED` 和错误
+原因；同一事件重放可以补发，事件 `CLOSED` 后不再补发。该协议保证 P0 证据
+不因外部工单系统抖动而丢失。
+
 ## 7.5 槽迁移
 
 ### 7.5.1 迁移向导
@@ -945,6 +986,11 @@ GET    /api/scenes/{sceneId}/slots
 GET    /api/scenes/{sceneId}/strict-sequence
 GET    /api/slots/{sceneId}/{slotId}
 POST   /api/slots/{sceneId}/{slotId}/operations
+
+GET    /api/incidents
+GET    /api/incidents/{eventId}
+POST   /api/incidents/{eventId}/acknowledge
+POST   /api/incidents/{eventId}/close
 
 GET    /api/routes
 POST   /api/routes/migrations

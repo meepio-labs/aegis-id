@@ -7,10 +7,17 @@ import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
 import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.approval.InMemoryAdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.approval.MyBatisAdminApprovalStore;
+import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentService;
+import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentTicketPublisher;
+import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncidentListener;
+import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
-import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
 import com.meepio.middleware.aegis.id.admin.reconcile.CriticalReconciliationFreezeListener;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdIncidentController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -148,6 +155,74 @@ public class AegisIdAdminAutoConfiguration {
     }
 
     /**
+     * 默认事件存储。
+     *
+     * <p>宿主提供 MyBatis 会话与事务管理器时，P0 事件证据必须自动持久化到
+     * {@code id_admin_incident_record}；只有本地演示环境才允许退回内存实现。
+     * 该规则防止服务重启后丢失 CRITICAL 证据，但启动日志仍显示成功。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.incident", name = "enabled",
+            havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean(AdminIncidentStore.class)
+    public AdminIncidentStore adminIncidentStore(
+            AdminConsoleProperties properties,
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
+        properties.validateForEnabled();
+        SqlSessionTemplate sqlSessionTemplate = sqlSessionTemplateProvider.getIfAvailable();
+        PlatformTransactionManager transactionManager =
+                transactionManagerProvider.getIfAvailable();
+        if (sqlSessionTemplate != null && transactionManager != null) {
+            return new MyBatisAdminIncidentStore(sqlSessionTemplate,
+                    new TransactionTemplate(transactionManager));
+        }
+        return new InMemoryAdminIncidentStore(
+                properties.getIncident().getCapacity());
+    }
+
+    /**
+     * 管理事件服务。
+     *
+     * <p>事件服务只负责证据落库、恢复建议、工单联动和事件状态机。
+     * 外部工单发布器是可选 SPI：宿主未提供时事件仍完整保留，工单状态
+     * 保持 NONE；提供后可用同一来源指纹补发工单。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.incident", name = "enabled",
+            havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean
+    public AdminIncidentService adminIncidentService(
+            AdminIncidentStore incidentStore,
+            ObjectProvider<AdminIncidentTicketPublisher> ticketPublisherProvider) {
+        return new AdminIncidentService(incidentStore,
+                ticketPublisherProvider.getIfAvailable());
+    }
+
+    /**
+     * CRITICAL 对账自动创建 P0 事件。
+     *
+     * <p>执行语义：</p>
+     * <ol>
+     *   <li>只处理成功产出的 CRITICAL 报告；</li>
+     *   <li>按 scene + slot + checkedAt 的来源指纹幂等；</li>
+     *   <li>事件先落库，工单联动 best-effort；</li>
+     *   <li>审计 SUBMITTED 写失败时优先保证事件创建，事后重新抛出；</li>
+     *   <li>对账执行失败不自动创建事件，避免基础设施抖动放大为事件风暴。</li>
+     * </ol>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.incident", name = "enabled",
+            havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean(CriticalReconciliationIncidentListener.class)
+    public CriticalReconciliationIncidentListener criticalReconciliationIncidentListener(
+            AdminIncidentService incidentService,
+            AdminAuditRecorder auditRecorder) {
+        return new CriticalReconciliationIncidentListener(incidentService,
+                auditRecorder);
+    }
+
+    /**
      * 默认审批存储。
      *
      * <p>宿主提供 MyBatis 会话与事务管理器时，审批证据自动持久化到
@@ -279,6 +354,29 @@ public class AegisIdAdminAutoConfiguration {
                 reportStoreProvider.getIfAvailable(), securityManager,
                 strictServiceProvider.getIfAvailable(),
                 businessReconcilerProvider.getIfAvailable(), approvalService,
+                auditRecorder);
+    }
+
+    /**
+     * 管理事件控制器。
+     *
+     * <p>事件 API 独立于主管理控制器，避免把故障处置接口混入日常场景和槽
+     * 管理接口。它只提供查询、接手和关闭；高危恢复仍必须走审批与执行接口。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.incident", name = "enabled",
+            havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean
+    public AegisIdIncidentController aegisIdIncidentController(
+            AdminIncidentService incidentService,
+            ObjectProvider<AdminSecurityManager> securityManagerProvider,
+            AdminAuditRecorder auditRecorder) {
+        AdminSecurityManager securityManager = securityManagerProvider.getIfAvailable();
+        if (securityManager == null) {
+            throw new BeanCreationException(
+                    "aegis-id incident API requires an AdminSecurityManager bean");
+        }
+        return new AegisIdIncidentController(incidentService, securityManager,
                 auditRecorder);
     }
 }

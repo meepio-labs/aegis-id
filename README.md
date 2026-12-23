@@ -46,7 +46,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-server` | 最小 REMOTE HTTP 数据面服务，可复用 starter 并注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
-| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账、CRITICAL 定时对账自动冻结、持久化操作审计和审计导出 |
+| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账、CRITICAL 定时对账自动冻结、P0 事件中心、持久化操作审计和审计导出 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -320,6 +320,9 @@ aegis:
       audit-capacity: 500
       approval-capacity: 1000
       reconciliation-capacity: 1000
+      incident:
+        enabled: true
+        capacity: 1000
       auto-freeze:
         enabled: true
 ```
@@ -357,7 +360,7 @@ public AdminSecurityManager adminSecurityManager() {
 `EXTERNAL` 模式不要求静态 Token，但如果没有安全管理器 Bean，应用启动会失败；
 不会静默退回无鉴权。内置能力权限包括场景读写、槽读写、冻结、恢复、
 DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审计查询 /
-审计导出。内置
+审计导出、事件查询 / 接手 / 关闭。内置
 `VIEWER / ONCALL / OPERATOR / ADMIN / AUDITOR` 角色只是权限打包，公司 RBAC
 可以在自定义安全管理器中
 直接判断权限点。
@@ -372,6 +375,7 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 | 对账 | 单槽只读对账、业务 ID 抽样对账、最近执行记录列表、单条执行记录详情 |
 | 审计 | 审计列表、单条审计详情、CSV 导出 |
 | 审批 | 审批提交、通过、拒绝、撤销、单条查询、列表查询 |
+| 事件 | 事件列表、事件详情、值班接手、事件关闭 |
 
 ### 内置审批流
 
@@ -461,6 +465,55 @@ alloc 观测解释；`STRICT_CONTIGUOUS` 场景要求 `slot=0`，且 sequence �
 该接口同样保持只读。当前业务抽样报告只在响应中返回并写入操作审计，不会写入
 `ReconciliationReportStore` 的历史表；发现 CRITICAL 也不会自动冻结槽或提升
 epoch。
+
+### CRITICAL 事件中心
+
+定时对账发现 CRITICAL 时，除自动冻结相关槽外，还会创建一条 P0 管理事件。
+事件先落库，再尽力联动外部工单；事件服务不执行恢复动作，也不会绕过审批。
+
+事件幂等键为来源指纹：
+
+```text
+SHA-256("RECONCILIATION|" + sceneId + "|" + slotId + "|" + checkedAtMillis)
+```
+
+同一份 CRITICAL 对账报告重放时返回原事件，不会重复创建 P0 事件。推荐动作
+按稳定错误码生成：
+
+| CRITICAL 类型 | 推荐 |
+| --- | --- |
+| DB 权威差异 | `MANUAL_REVIEW` |
+| Redis 执行态差异 | `PROMOTE_DB_ONLY` |
+| 其他可解释差异 | `RESUME_SLOT` |
+
+推荐动作只是恢复审批建议。真实恢复仍必须读取实时权威状态，完成入口隔离、
+审批单创建和高危操作二次确认。
+
+事件状态机为：
+
+```text
+OPEN → PROCESSING → CLOSED
+```
+
+API：
+
+```text
+GET  /api/incidents
+GET  /api/incidents/{eventId}
+POST /api/incidents/{eventId}/acknowledge
+POST /api/incidents/{eventId}/close
+```
+
+列表支持 `limit`（1～1000）、`sceneId`、`slotId`、`status`、`severity`
+过滤。接手和关闭需要填写 reason，并分别要求 `INCIDENT_ACK`、
+`INCIDENT_RESOLVE` 权限。操作会记录
+`SUBMITTED → SUCCESS / FAILED` 审计。
+
+事件存储支持 `AdminIncidentStore` SPI。有 MyBatis 基础设施时自动写入
+`id_admin_incident_record`，`source_fingerprint` 有唯一约束；没有 DB 会话时
+退回容量受控的内存实现，容量满时拒绝新事件而不是淘汰 P0 证据。外部工单
+联动通过 `AdminIncidentTicketPublisher` SPI 接入；发布失败会把工单状态记为
+`FAILED`，同一事件重放时可补发，事件关闭后不再补发。
 
 高危操作有显式防护：创建必须确认 SLA；创建、恢复、关闭和 DB_ONLY 提升要求
 已通过且未被消费的内置审批单 `approvalId`；恢复、关闭和 DB_ONLY 提升还要求
@@ -703,7 +756,7 @@ mvn -o test
 - server：8 个 REMOTE 数据面 / 注册生命周期测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
-- admin：65 个管理控制面测试（含业务抽样对账、持久化审计、CSV 导出和 CRITICAL 自动冻结）
+- admin：101 个管理控制面测试（含业务抽样对账、持久化审计、CSV 导出、CRITICAL 自动冻结和事件中心）
 - drill：6 个协议故障演练测试
 - example：编译通过
 
@@ -724,8 +777,8 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 适配器的 Cluster、Sentinel、代理和公司统一 Redis SDK 接入（当前适配器仅支持单机 Redis 自动装配）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- 管理后台 UI 和重复 / 跳号 / 停滞报表（单槽对账历史已支持 DB 持久化，业务抽样对账当前仅提供实时 API）
-- 管理后台 UI、公司 SSO / RBAC 具体适配、公司统一审批平台适配和异步审计导出任务
+- 管理后台 UI、事件中心页面和重复 / 跳号 / 停滞报表（事件中心 API 已实现；单槽对账历史已支持 DB 持久化，业务抽样对账当前仅提供实时 API）
+- 公司 SSO / RBAC 具体适配、公司统一审批平台适配和异步审计导出任务
 - 完整故障注入演练
 - gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练
 
