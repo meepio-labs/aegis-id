@@ -15,7 +15,7 @@ public final class ReconcileRequest extends AdminOperationRequest {
     private int slotId;
 
     public void validate() {
-        requireOperatorAndReason();
+        requireReason();
         if (isBlank(sceneId)) {
             throw new IllegalArgumentException("sceneId must not be blank");
         }

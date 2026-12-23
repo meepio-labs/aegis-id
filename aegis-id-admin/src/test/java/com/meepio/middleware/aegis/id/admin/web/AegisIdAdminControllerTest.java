@@ -8,8 +8,12 @@ import com.meepio.middleware.aegis.id.admin.api.FreezeSlotRequest;
 import com.meepio.middleware.aegis.id.admin.api.PromoteDbOnlyRequest;
 import com.meepio.middleware.aegis.id.admin.api.ReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.ResumeSlotRequest;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
 import com.meepio.middleware.aegis.id.admin.audit.InMemoryAdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.boot.AdminTokenVerifier;
+import com.meepio.middleware.aegis.id.admin.security.AdminRole;
+import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
@@ -84,6 +88,48 @@ public class AegisIdAdminControllerTest {
         mockMvc.perform(get("/api/scenes/order")
                         .header(AegisIdAdminController.TOKEN_HEADER, "wrong"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    /**
+     * 已认证但无写权限时必须返回 403，并留下可解释的越权审计。
+     *
+     * <p>这里刻意让请求体携带 operator=admin，证明请求方不能通过旧字段
+     * 提升权限或伪造审计操作人。</p>
+     */
+    @Test
+    public void shouldRejectWriteAndAuditWhenPrincipalLacksPermission() throws Exception {
+        StaticTokenAdminSecurityManager viewerManager =
+                new StaticTokenAdminSecurityManager(
+                        new AdminTokenVerifier(TOKEN), "viewer-001",
+                        "Viewer", AdminRole.VIEWER, "TEST_TOKEN");
+        AegisIdAdminController controller = new AegisIdAdminController(
+                service, reconciler, reportStore, viewerManager, auditRecorder);
+        MockMvc viewerMockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new AdminApiExceptionHandler())
+                .build();
+
+        CreateSceneRequest request = new CreateSceneRequest();
+        request.setSceneId("order");
+        request.setMode(IdMode.UNIQUE_TREND);
+        request.setLayout(IdLayout.V1_SLOT8_SEQ55);
+        request.setOwnerApp("order-app");
+        request.setConfirmed(true);
+        request.setOperator("spoofed-admin");
+        request.setReason("try write");
+
+        viewerMockMvc.perform(post("/api/scenes")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        AdminAuditRecord denied = auditRecorder.list(1).get(0);
+        org.junit.Assert.assertEquals("ACCESS_DENIED:SCENE_WRITE",
+                denied.getOperationType());
+        org.junit.Assert.assertEquals("viewer-001", denied.getOperator());
+        org.junit.Assert.assertEquals("TEST_TOKEN", denied.getPrincipalSource());
+        org.junit.Assert.assertEquals(AdminAuditStatus.FAILED, denied.getStatus());
     }
 
     @Test
@@ -352,6 +398,36 @@ public class AegisIdAdminControllerTest {
                 .andExpect(jsonPath("$.operationId").value(operationId))
                 .andExpect(jsonPath("$.operationType").value("CREATE_SCENE"))
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
+    }
+
+    /**
+     * 请求体 operator 已废弃：审计必须使用服务端认证出的主体。
+     *
+     * <p>该请求不设置 operator，验证新协议只强制 reason；随后检查审计中的
+     * operator / principalSource，证明其来自旧构造器包装出的 local-admin。</p>
+     */
+    @Test
+    public void shouldUseAuthenticatedPrincipalWhenRequestOperatorIsAbsent() throws Exception {
+        CreateSceneRequest request = new CreateSceneRequest();
+        request.setSceneId("order");
+        request.setMode(IdMode.UNIQUE_TREND);
+        request.setLayout(IdLayout.V1_SLOT8_SEQ55);
+        request.setOwnerApp("order-app");
+        request.setConfirmed(true);
+        request.setReason("trusted operator test");
+
+        mockMvc.perform(post("/api/scenes")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.operationId").exists());
+
+        AdminAuditRecord record = auditRecorder.list(1).get(0);
+        org.junit.Assert.assertEquals("local-admin", record.getOperator());
+        org.junit.Assert.assertEquals("LOCAL_TOKEN", record.getPrincipalSource());
+        org.junit.Assert.assertEquals("CREATE_SCENE", record.getOperationType());
+        org.junit.Assert.assertEquals(AdminAuditStatus.SUCCESS, record.getStatus());
     }
 
     @Test

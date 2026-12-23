@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
  * <p>异常处理原则：</p>
  * <ul>
  *   <li>鉴权问题返回 401；</li>
+ *   <li>已认证但权限不足返回 403；</li>
  *   <li>请求字段错误返回 400；</li>
  *   <li>资源不存在返回 404；</li>
  *   <li>状态冲突、CAS 失败、幂等冲突返回 409；</li>
@@ -29,6 +30,13 @@ public final class AdminApiExceptionHandler {
     @ResponseBody
     public ErrorResponse unauthorized(AdminAuthenticationException ex) {
         return new ErrorResponse("UNAUTHORIZED", ex.getMessage());
+    }
+
+    @ExceptionHandler(AdminAuthorizationException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    @ResponseBody
+    public ErrorResponse forbidden(AdminAuthorizationException ex) {
+        return new ErrorResponse("FORBIDDEN", ex.getMessage());
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -15,7 +15,7 @@ public final class CloseSceneRequest extends AdminOperationRequest {
     private String confirmText;
 
     public void validate() {
-        requireOperatorAndReason();
+        requireReason();
         requireConfirmation(approved, confirmText, "CLOSE_SCENE");
     }
 

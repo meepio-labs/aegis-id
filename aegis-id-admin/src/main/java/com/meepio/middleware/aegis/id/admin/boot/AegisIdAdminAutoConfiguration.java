@@ -2,6 +2,8 @@ package com.meepio.middleware.aegis.id.admin.boot;
 
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.InMemoryAdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
+import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
@@ -10,6 +12,7 @@ import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -27,7 +30,8 @@ import org.springframework.context.annotation.Configuration;
  *   <li>classpath 存在 Spring MVC 注解类；</li>
  *   <li>容器中已有 AegisIdService；</li>
  *   <li>{@code aegis.id.admin.enabled=true}；</li>
- *   <li>{@code aegis.id.admin.token} 非空。</li>
+ *   <li>TOKEN 模式下 {@code aegis.id.admin.token} 非空；</li>
+ *   <li>EXTERNAL 模式下宿主应用提供 AdminSecurityManager Bean。</li>
  * </ol>
  *
  * <p>该自动装配使用字符串引用主 SDK 自动配置，避免 admin 模块反向依赖
@@ -44,12 +48,45 @@ import org.springframework.context.annotation.Configuration;
         havingValue = "true")
 public class AegisIdAdminAutoConfiguration {
 
-    /** Token 校验器。启用管理后台时强制要求非空 Token。 */
+    /**
+     * Token 校验器。
+     *
+     * <p>仅在默认 TOKEN 安全模式下创建。EXTERNAL 模式不要求静态 Token，
+     * 凭据解析完全交给宿主应用提供的安全管理器。</p>
+     */
     @Bean
-    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.security", name = "mode",
+            havingValue = "TOKEN", matchIfMissing = true)
+    @ConditionalOnMissingBean(AdminTokenVerifier.class)
     public AdminTokenVerifier adminTokenVerifier(AdminConsoleProperties properties) {
         properties.validateForEnabled();
         return new AdminTokenVerifier(properties.getToken());
+    }
+
+    /**
+     * 默认静态 Token 安全管理器。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>使用配置的 Token 做恒定时间校验；</li>
+     *   <li>把该 Token 映射为本地可信主体；</li>
+     *   <li>按配置角色判断能力权限。</li>
+     * </ol>
+     *
+     * <p>如果宿主应用已经提供 AdminSecurityManager，本 Bean 退让，
+     * 即使仍处于 TOKEN 模式也尊重自定义 SSO / RBAC 适配。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.security", name = "mode",
+            havingValue = "TOKEN", matchIfMissing = true)
+    @ConditionalOnMissingBean(AdminSecurityManager.class)
+    public AdminSecurityManager staticTokenAdminSecurityManager(
+            AdminConsoleProperties properties, AdminTokenVerifier tokenVerifier) {
+        properties.validateForEnabled();
+        AdminConsoleProperties.Security security = properties.getSecurity();
+        return new StaticTokenAdminSecurityManager(tokenVerifier,
+                security.getOperatorId(), security.getOperatorName(),
+                security.getRole(), security.getSourceType());
     }
 
     /**
@@ -105,12 +142,23 @@ public class AegisIdAdminAutoConfiguration {
     @ConditionalOnMissingBean
     public AegisIdAdminController aegisIdAdminController(
             AegisIdService service,
+            AdminConsoleProperties properties,
             ObjectProvider<SegmentReconciler> reconcilerProvider,
             ObjectProvider<ReconciliationReportStore> reportStoreProvider,
-            AdminTokenVerifier tokenVerifier,
+            ObjectProvider<AdminSecurityManager> securityManagerProvider,
             AdminAuditRecorder auditRecorder) {
+        properties.validateForEnabled();
+        AdminSecurityManager securityManager = securityManagerProvider.getIfAvailable();
+        if (securityManager == null) {
+            // EXTERNAL 模式必须显式接入宿主安全系统；启动失败比静默开放
+            // 或退回无鉴权更安全，也更容易在部署阶段发现问题。
+            throw new BeanCreationException(
+                    "aegis-id admin requires an AdminSecurityManager bean; "
+                    + "provide an SSO/RBAC adapter or set "
+                    + "aegis.id.admin.security.mode=TOKEN with a non-blank token");
+        }
         return new AegisIdAdminController(service,
                 reconcilerProvider.getIfAvailable(),
-                reportStoreProvider.getIfAvailable(), tokenVerifier, auditRecorder);
+                reportStoreProvider.getIfAvailable(), securityManager, auditRecorder);
     }
 }

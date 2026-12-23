@@ -200,6 +200,12 @@ aegis:
     admin:
       enabled: true
       token: change-me
+      security:
+        mode: TOKEN
+        operator-id: local-admin
+        operator-name: Local Admin
+        role: ADMIN
+        source-type: LOCAL_TOKEN
       audit-capacity: 500
       reconciliation-capacity: 1000
 ```
@@ -209,6 +215,36 @@ aegis:
 ```text
 X-Aegis-Admin-Token: change-me
 ```
+
+默认 `TOKEN` 模式会把静态 Token 映射为 `local-admin`，并按 `ADMIN` 角色授权。
+该模式保持旧版本“正确 Token 可执行全部已实现动作”的兼容行为。生产或公司
+统一登录环境应切换 `aegis.id.admin.security.mode=EXTERNAL`，并提供自定义
+`AdminSecurityManager` Bean：
+
+```java
+@Bean
+public AdminSecurityManager adminSecurityManager() {
+    return new AdminSecurityManager() {
+        @Override
+        public AdminPrincipal authenticate(String credential) {
+            // 解析公司 SSO ticket / 会话 ID，校验账号状态和强制下线。
+            return companySsoAdapter.authenticate(credential);
+        }
+
+        @Override
+        public void requirePermission(AdminPrincipal principal,
+                AdminPermission permission) {
+            companyRbacAdapter.requirePermission(principal, permission);
+        }
+    };
+}
+```
+
+`EXTERNAL` 模式不要求静态 Token，但如果没有安全管理器 Bean，应用启动会失败；
+不会静默退回无鉴权。内置能力权限包括场景读写、槽读写、冻结、恢复、
+DB_ONLY 提升、range / alloc / 对账 / 审计查询。内置 `VIEWER / ONCALL /
+OPERATOR / ADMIN` 角色只是权限打包，公司 RBAC 可以在自定义安全管理器中
+直接判断权限点。
 
 当前提供的能力：
 
@@ -222,9 +258,13 @@ X-Aegis-Admin-Token: change-me
 高危操作有显式防护：创建必须确认 SLA；恢复、关闭和 DB_ONLY 提升要求
 `approved` 与精确 `confirmText`；DB_ONLY 提升还必须确认旧入口已隔离，并携带
 `expectedEpoch` 和安全前沿。写操作会记录 `SUBMITTED / SUCCESS / FAILED` 审计。
+审计中的 operator 和 principalSource 来自服务端认证主体；请求体中的
+`operator` 字段已废弃，不再参与权限判断，也不能伪造审计操作人。写权限不足
+会返回 403，并记录 `ACCESS_DENIED:<PERMISSION>` 审计。
 
 当前审计和对账执行记录默认保存在内存环形缓冲中，只用于演示和最小运维；生产
-必须替换为 DB 持久化存储，并接入 SSO、RBAC、审批流和管理后台 UI。
+必须替换为 DB 持久化存储。本模块已提供 SSO / RBAC 接入 SPI，但公司 SSO
+适配、审批流、审计导出和管理后台 UI 仍需宿主或平台侧实现。
 
 DDL：
 

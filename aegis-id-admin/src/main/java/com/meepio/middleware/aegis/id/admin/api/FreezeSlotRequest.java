@@ -9,6 +9,6 @@ package com.meepio.middleware.aegis.id.admin.api;
 public final class FreezeSlotRequest extends AdminOperationRequest {
 
     public void validate() {
-        requireOperatorAndReason();
+        requireReason();
     }
 }

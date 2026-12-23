@@ -783,6 +783,19 @@ DB 条件更新 epoch = epoch + 1
 - 审批记录包含权威状态快照
 - 审批通过后状态变化仍以后端条件更新为准
 
+### 9.3 当前工程实现边界
+
+控制面 API 已提供 `AdminSecurityManager`、`AdminPrincipal`、`AdminRole` 和
+`AdminPermission` 安全底座：
+
+- 默认 TOKEN 模式把静态 Token 映射为一个本地可信主体；
+- EXTERNAL 模式要求宿主提供公司 SSO / RBAC 适配，缺失时启动失败；
+- 所有端点按能力权限授权，写权限不足返回 403；
+- 审计 operator / principalSource 来自服务端认证主体，请求体 operator 已废弃。
+
+该底座不等于完整产品权限系统。资源级隔离（例如“业务研发只能查看自有场景”）、
+审批流、强制下线、账号生命周期和审计导出仍需公司 SSO / RBAC / 审批平台完成。
+
 ## 10. API 契约原则
 
 管理后台不直接修改表字段，所有高危操作统一提交控制面操作。

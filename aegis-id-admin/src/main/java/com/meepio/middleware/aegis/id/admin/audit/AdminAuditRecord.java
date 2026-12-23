@@ -21,8 +21,16 @@ public final class AdminAuditRecord {
     /** 目标槽；场景级操作为 null。 */
     private final Integer slotId;
 
-    /** 操作人。写操作必须非空，来源可以是 SSO 账号或审批系统用户。 */
+    /**
+     * 可信操作人。
+     *
+     * <p>自安全底座引入后，该字段来自服务端认证主体，不再取请求体中的
+     * operator 字段。这样调用方无法伪造审计中的操作人。</p>
+     */
     private final String operator;
+
+    /** 认证来源，例如 LOCAL_TOKEN / SSO / COMPANY_RBAC，用于解释审计证据。 */
+    private final String principalSource;
 
     /** 操作原因。写操作必须非空，用于故障复盘和审批追踪。 */
     private final String reason;
@@ -40,11 +48,25 @@ public final class AdminAuditRecord {
                             Integer slotId, String operator, String reason,
                             AdminAuditStatus status, long timestampMillis,
                             String message) {
+        this(operationId, operationType, sceneId, slotId, operator, null,
+                reason, status, timestampMillis, message);
+    }
+
+    /**
+     * 创建带认证来源的审计记录。
+     *
+     * @param principalSource 服务端认证来源；旧调用路径可为 null
+     */
+    public AdminAuditRecord(String operationId, String operationType, String sceneId,
+                            Integer slotId, String operator, String principalSource,
+                            String reason, AdminAuditStatus status,
+                            long timestampMillis, String message) {
         this.operationId = operationId;
         this.operationType = operationType;
         this.sceneId = sceneId;
         this.slotId = slotId;
         this.operator = operator;
+        this.principalSource = principalSource;
         this.reason = reason;
         this.status = status;
         this.timestampMillis = timestampMillis;
@@ -61,7 +83,8 @@ public final class AdminAuditRecord {
                                        long newTimestampMillis,
                                        String newMessage) {
         return new AdminAuditRecord(operationId, operationType, sceneId, slotId,
-                operator, reason, newStatus, newTimestampMillis, newMessage);
+                operator, principalSource, reason, newStatus,
+                newTimestampMillis, newMessage);
     }
 
     public String getOperationId() {
@@ -82,6 +105,10 @@ public final class AdminAuditRecord {
 
     public String getOperator() {
         return operator;
+    }
+
+    public String getPrincipalSource() {
+        return principalSource;
     }
 
     public String getReason() {

@@ -1,6 +1,12 @@
 package com.meepio.middleware.aegis.id.admin.boot;
 
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
+import com.meepio.middleware.aegis.id.admin.security.AdminPermission;
+import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
+import com.meepio.middleware.aegis.id.admin.security.AdminRole;
+import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
+import com.meepio.middleware.aegis.id.admin.web.AdminAuthenticationException;
+import com.meepio.middleware.aegis.id.admin.web.AdminAuthorizationException;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -15,6 +21,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.util.Collections;
+
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -22,11 +30,13 @@ import static org.junit.Assert.fail;
 /**
  * 管理后台自动装配测试。
  *
- * <p>验证三个安全边界：</p>
+ * <p>验证安全边界：</p>
  * <ol>
  *   <li>默认关闭，不创建控制面 Bean；</li>
  *   <li>开启但 Token 为空时启动失败；</li>
- *   <li>开启且 Token 非空时创建控制器。</li>
+ *   <li>开启且 Token 非空时创建控制器；</li>
+ *   <li>EXTERNAL 模式没有安全管理器时启动失败；</li>
+ *   <li>EXTERNAL 模式提供安全管理器时创建控制器。</li>
  * </ol>
  */
 public class AegisIdAdminAutoConfigurationTest {
@@ -78,6 +88,47 @@ public class AegisIdAdminAutoConfigurationTest {
                 instanceof InMemoryReconciliationReportStore);
     }
 
+    /**
+     * EXTERNAL 模式表示凭据解析交给宿主安全系统。
+     *
+     * <p>如果没有 AdminSecurityManager，启动必须失败。这个失败是安全边界：
+     * 不能因为静态 Token 为空而静默开放管理面，也不能退回无鉴权模式。</p>
+     */
+    @Test
+    public void shouldFailExternalModeWithoutSecurityManager() {
+        try {
+            SpringApplication application = application();
+            application.run("--aegis.id.admin.enabled=true",
+                    "--aegis.id.admin.security.mode=EXTERNAL");
+            fail("external mode must fail without an AdminSecurityManager");
+        } catch (Exception expected) {
+            assertTrue(containsRootMessage(expected,
+                    "requires an AdminSecurityManager"));
+        }
+    }
+
+    /**
+     * EXTERNAL 模式配合宿主自定义安全管理器时可以创建控制面。
+     *
+     * <p>该测试不配置静态 Token，证明 Token 不是 EXTERNAL 模式的必要条件；
+     * 凭据解析和授权完全由宿主提供的 AdminSecurityManager 决定。</p>
+     */
+    @Test
+    public void shouldCreateControllerInExternalModeWithCustomManager() {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, ExternalSecurityConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.security.mode=EXTERNAL");
+
+        AegisIdAdminController controller =
+                context.getBean(AegisIdAdminController.class);
+        AdminSecurityManager manager = context.getBean(AdminSecurityManager.class);
+        assertNotNull(controller);
+        assertNotNull(manager);
+        assertNotNull(manager.authenticate("any-sso-ticket"));
+    }
+
     private ConfigurableApplicationContext run(String... properties) {
         SpringApplication application = application();
         return application.run(properties);
@@ -107,6 +158,42 @@ public class AegisIdAdminAutoConfigurationTest {
         @Bean
         public AegisIdService aegisIdService() {
             return new InMemoryAegisIdService(new AegisIdSettings());
+        }
+    }
+
+    /**
+     * 模拟宿主 SSO / RBAC 适配。
+     *
+     * <p>这里返回 VIEWER 主体，认证任意非空 ticket；真实实现应解析公司
+     * SSO ticket、校验会话有效性和账号状态，并把公司角色映射为内置权限。</p>
+     */
+    @Configuration
+    static class ExternalSecurityConfiguration {
+        @Bean
+        public AdminSecurityManager adminSecurityManager() {
+            return new AdminSecurityManager() {
+                @Override
+                public AdminPrincipal authenticate(String presentedToken) {
+                    if (presentedToken == null || presentedToken.trim().isEmpty()) {
+                        throw new AdminAuthenticationException("SSO ticket is required");
+                    }
+                    return new AdminPrincipal("sso-user-001", "SSO User",
+                            Collections.singleton(AdminRole.VIEWER), "SSO",
+                            Collections.<String, String>emptyMap());
+                }
+
+                @Override
+                public void requirePermission(AdminPrincipal principal,
+                        AdminPermission permission) {
+                    for (AdminRole role : principal.getRoles()) {
+                        if (role.implies(permission)) {
+                            return;
+                        }
+                    }
+                    throw new AdminAuthorizationException(
+                            "SSO principal lacks " + permission.name());
+                }
+            };
         }
     }
 }

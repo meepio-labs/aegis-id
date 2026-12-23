@@ -30,7 +30,7 @@ public final class PromoteDbOnlyRequest extends AdminOperationRequest {
     private String confirmText;
 
     public void validate() {
-        requireOperatorAndReason();
+        requireReason();
         if (expectedEpoch < 0) {
             throw new IllegalArgumentException("expectedEpoch must not be negative");
         }
