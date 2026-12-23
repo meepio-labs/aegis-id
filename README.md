@@ -25,7 +25,9 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 - 重启后恢复未确认意图，但恢复出的旧批次不重新消费。
 - 不确定区间按永久跳号处理；异步 Redis 主从切换检测前存在显式重复窗口，由业务唯一索引兜底。
 
-`STRICT_CONTIGUOUS` 是冻结的产品模式，当前独立串行链路尚未实现，创建时会被拒绝。
+`STRICT_CONTIGUOUS` 是冻结的产品模式，已提供独立串行链路：严格连号编号必须
+在业务数据库事务内分配，事务回滚时序列推进同步回滚；权威不可用时直接失败，
+不降级到 Redis 或普通号段路径。
 
 ## 模块
 
@@ -40,7 +42,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-registry-api` | 注册中心中性 SPI：实例模型、注册客户端、端点选择器和内存 / 轮询实现 |
 | `aegis-id-server` | 最小 REMOTE HTTP 数据面服务，可复用 starter 并注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
-| `aegis-id-admin` | 最小管理控制面 HTTP API：状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账和操作审计 |
+| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账和操作审计 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -442,14 +444,14 @@ mvn -o test
 
 最近一次全量验证结果：
 
-- core：27 个测试（含对账器、执行记录与任务异常隔离）
-- mybatis：16 个 H2 集成测试（含严格连号事务语义）
+- core：29 个测试（含对账器、执行记录、场景 / 槽查询与任务异常隔离）
+- mybatis：19 个 H2 集成测试（含严格连号事务语义和场景 / 槽查询）
 - redis：6 个测试，包含 Socket + RESP 协议测试
 - spring-boot-starter：7 个自动装配测试
 - registry-api：8 个注册中心 SPI 测试
 - server：8 个 REMOTE 数据面 / 注册生命周期测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
-- admin：19 个管理控制面测试
+- admin：26 个管理控制面测试
 - drill：6 个协议故障演练测试
 - example：编译通过
 
@@ -472,7 +474,6 @@ mvn -o test
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
 - 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表（当前仅提供 API，对账记录不持久化）
 - 管理后台 SSO / RBAC / 审批流和持久化审计
-- `STRICT_CONTIGUOUS` 独立串行链路
 - 完整故障注入演练
 - gRPC 数据面、真实注册中心适配和注册中心断连 / 实例摘除演练
 

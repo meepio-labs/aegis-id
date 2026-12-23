@@ -53,6 +53,14 @@ public final class AdminApiExceptionHandler {
         return new ErrorResponse("RECONCILER_UNAVAILABLE", ex.getMessage());
     }
 
+    @ExceptionHandler(AdminStrictContiguousUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    @ResponseBody
+    public ErrorResponse strictContiguousUnavailable(
+            AdminStrictContiguousUnavailableException ex) {
+        return new ErrorResponse("STRICT_CONTIGUOUS_UNAVAILABLE", ex.getMessage());
+    }
+
     /**
      * 映射底层 Aegis ID 异常。
      *

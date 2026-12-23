@@ -809,6 +809,7 @@ GET    /api/scenes/{sceneId}
 POST   /api/scenes/{sceneId}/close
 
 GET    /api/scenes/{sceneId}/slots
+GET    /api/scenes/{sceneId}/strict-sequence
 GET    /api/slots/{sceneId}/{slotId}
 POST   /api/slots/{sceneId}/{slotId}/operations
 
@@ -831,6 +832,14 @@ POST   /api/audits/exports
 `reportId`、执行状态、耗时、差异数量和结构化差异写入执行记录。`GET` 两个
 接口用于查询最近执行历史和单次详情。默认实现为进程内存环形缓冲，适合最小
 运维；生产管理后台必须替换为持久化存储。
+
+场景、槽和严格连号查询的当前实现说明：
+
+- `GET /api/scenes` 支持 `limit / offset / mode / status / ownerApp`，用于
+  管理后台首页的场景分页列表；
+- `GET /api/scenes/{sceneId}/slots` 按 `slotId` 升序返回场景下的全部槽；
+- `GET /api/scenes/{sceneId}/strict-sequence` 返回严格连号序列状态；
+  未装配 `StrictContiguousIdService` 时返回 503，不伪造状态数据。
 
 ### 10.2 操作请求示例
 

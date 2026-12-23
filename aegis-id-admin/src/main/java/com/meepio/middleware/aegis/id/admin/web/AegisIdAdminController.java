@@ -20,10 +20,15 @@ import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.AegisIdException;
+import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
+import com.meepio.middleware.aegis.id.core.model.SceneStatus;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceState;
+import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionRecord;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionStatus;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReport;
@@ -85,6 +90,14 @@ public final class AegisIdAdminController {
     /** 控制操作审计。 */
     private final AdminAuditRecorder auditRecorder;
 
+    /**
+     * 严格连号独立服务。
+     *
+     * <p>可为 null：MEMORY 后端不装配严格连号服务。此时严格序列查询返回
+     * 503，而不是返回一个看似正常的空状态。</p>
+     */
+    private final StrictContiguousIdService strictContiguousIdService;
+
     public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
                                   AdminTokenVerifier tokenVerifier,
                                   AdminAuditRecorder auditRecorder) {
@@ -131,6 +144,28 @@ public final class AegisIdAdminController {
                                   ReconciliationReportStore reportStore,
                                   AdminSecurityManager securityManager,
                                   AdminAuditRecorder auditRecorder) {
+        this(service, reconciler, reportStore, securityManager, null, auditRecorder);
+    }
+
+    /**
+     * 创建带安全管理器和严格连号服务的控制器。
+     *
+     * <p>strictContiguousIdService 允许为空，用于兼容只提供通用号段链路的
+     * 运行模式；严格序列查询会在该服务缺失时显式返回 503。</p>
+     *
+     * @param service 发号服务
+     * @param reconciler 只读对账器，可为 null
+     * @param reportStore 对账执行记录存储，可为 null
+     * @param securityManager 安全管理器，负责认证和授权
+     * @param strictContiguousIdService 严格连号独立服务，可为 null
+     * @param auditRecorder 操作审计
+     */
+    public AegisIdAdminController(AegisIdService service,
+                                  SegmentReconciler reconciler,
+                                  ReconciliationReportStore reportStore,
+                                  AdminSecurityManager securityManager,
+                                  StrictContiguousIdService strictContiguousIdService,
+                                  AdminAuditRecorder auditRecorder) {
         if (service == null) {
             throw new IllegalArgumentException("service must not be null");
         }
@@ -145,6 +180,7 @@ public final class AegisIdAdminController {
         this.reportStore = reportStore;
         this.securityManager = securityManager;
         this.auditRecorder = auditRecorder;
+        this.strictContiguousIdService = strictContiguousIdService;
     }
 
     /**
@@ -158,6 +194,62 @@ public final class AegisIdAdminController {
                           @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
         requireAccess(token, AdminPermission.SCENE_READ);
         return requireFound(service.getScene(sceneId), "scene", sceneId);
+    }
+
+    /**
+     * 分页查询场景列表。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>认证并检查 SCENE_READ；</li>
+     *   <li>构造 SceneQuery 并校验 limit / offset；</li>
+     *   <li>调用权威层按 mode / status / ownerApp 过滤；</li>
+     *   <li>返回当前页场景契约。</li>
+     * </ol>
+     *
+     * <p>该接口不返回总数，避免每次页面渲染都执行 COUNT 扫描；
+     * UI 可以通过下一页是否有数据判断是否继续分页。</p>
+     */
+    @GetMapping("/scenes")
+    public List<Scene> listScenes(
+            @RequestParam(defaultValue = "20") int limit,
+            @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(required = false) IdMode mode,
+            @RequestParam(required = false) SceneStatus status,
+            @RequestParam(required = false) String ownerApp,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        requireAccess(token, AdminPermission.SCENE_READ);
+        return service.listScenes(new SceneQuery(limit, offset, mode, status, ownerApp));
+    }
+
+    /**
+     * 查询场景下全部槽状态。
+     *
+     * <p>按 slotId 升序返回 epoch、routeVersion、authorizedEnd、运行状态和
+     * owner。V1 场景槽上限为 256，因此暂不分页；未知场景返回 404。</p>
+     */
+    @GetMapping("/scenes/{sceneId}/slots")
+    public List<SlotState> listSlots(@PathVariable String sceneId,
+                                     @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        requireAccess(token, AdminPermission.SLOT_READ);
+        return service.listSlots(sceneId);
+    }
+
+    /**
+     * 查询严格连号独立序列状态。
+     *
+     * <p>返回 currentSeq、maxSeq 和 ACTIVE / CLOSED。currentSeq 是下一个
+     * 待发编号，不是已发边界；该查询只做可见性，不支持任何修复动作。</p>
+     */
+    @GetMapping("/scenes/{sceneId}/strict-sequence")
+    public StrictSequenceState getStrictSequence(
+            @PathVariable String sceneId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        requireAccess(token, AdminPermission.STRICT_SEQUENCE_READ);
+        if (strictContiguousIdService == null) {
+            throw new AdminStrictContiguousUnavailableException(sceneId);
+        }
+        return strictContiguousIdService.getSequence(sceneId);
     }
 
     /** 查询场景下所有 DB 授权，按底层权威层返回顺序输出。 */

@@ -10,6 +10,7 @@ import com.meepio.middleware.aegis.id.core.model.AllocStatus;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.RangeGrantStatus;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.Segment;
 import com.meepio.middleware.aegis.id.core.model.SegmentState;
 import com.meepio.middleware.aegis.id.core.model.SlotRuntimeState;
@@ -349,6 +350,16 @@ public class SegmentReconcilerTest {
         @Override
         public Scene getScene(String sceneId) {
             return delegate.getScene(sceneId);
+        }
+
+        @Override
+        public List<Scene> listScenes(SceneQuery query) {
+            return delegate.listScenes(query);
+        }
+
+        @Override
+        public List<SlotState> listSlots(String sceneId) {
+            return delegate.listSlots(sceneId);
         }
 
         @Override

@@ -18,6 +18,10 @@ import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
+import com.meepio.middleware.aegis.id.core.model.SceneStatus;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceState;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceStatus;
+import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionRecord;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionStatus;
@@ -51,6 +55,114 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 对账必须只读；所有写操作必须留下审计。</p>
  */
 public class AegisIdAdminControllerTest {
+
+    @Test
+    public void shouldListScenesWithPaginationAndFilters() throws Exception {
+        service.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "order-app");
+        service.createScene("payment", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "payment-app");
+
+        mockMvc.perform(get("/api/scenes")
+                        .queryParam("limit", "1")
+                        .queryParam("offset", "1")
+                        .queryParam("status", "ACTIVE")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].sceneId").value("payment"));
+
+        mockMvc.perform(get("/api/scenes")
+                        .queryParam("ownerApp", "payment-app")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].sceneId").value("payment"))
+                .andExpect(jsonPath("$[0].status").value("ACTIVE"));
+    }
+
+    @Test
+    public void shouldRejectInvalidScenePagination() throws Exception {
+        mockMvc.perform(get("/api/scenes")
+                        .queryParam("limit", "0")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_ARGUMENT"));
+    }
+
+    @Test
+    public void shouldListSlotsInSlotIdOrder() throws Exception {
+        service.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "order-app");
+        service.createSlot("order", 5, 1L, 1L, "owner-5");
+        service.createSlot("order", 1, 1L, 1L, "owner-1");
+
+        mockMvc.perform(get("/api/scenes/order/slots")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].slotId").value(1))
+                .andExpect(jsonPath("$[1].slotId").value(5));
+    }
+
+    @Test
+    public void shouldReturnNotFoundWhenListingSlotsForUnknownScene() throws Exception {
+        mockMvc.perform(get("/api/scenes/missing/slots")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    public void shouldReturnServiceUnavailableWhenStrictServiceIsMissing() throws Exception {
+        service.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "order-app");
+
+        mockMvc.perform(get("/api/scenes/order/strict-sequence")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("STRICT_CONTIGUOUS_UNAVAILABLE"));
+    }
+
+    @Test
+    public void shouldExposeStrictSequenceStateThroughOptionalService() throws Exception {
+        StrictContiguousIdService strictService = new StrictContiguousIdService() {
+            @Override
+            public long nextId(String sceneId) {
+                throw new UnsupportedOperationException("read-only test service");
+            }
+
+            @Override
+            public com.meepio.middleware.aegis.id.core.model.Scene getScene(String sceneId) {
+                throw new UnsupportedOperationException("read-only test service");
+            }
+
+            @Override
+            public StrictSequenceState getSequence(String sceneId) {
+                return new StrictSequenceState(sceneId, 10L,
+                        IdLayout.V1_SLOT8_SEQ55.maxSequence(),
+                        StrictSequenceStatus.ACTIVE);
+            }
+
+            @Override
+            public void closeScene(String sceneId) {
+                throw new UnsupportedOperationException("read-only test service");
+            }
+        };
+        AegisIdAdminController controller = new AegisIdAdminController(
+                service, reconciler, reportStore,
+                new StaticTokenAdminSecurityManager(
+                        new AdminTokenVerifier(TOKEN), "admin", "Admin",
+                        AdminRole.ADMIN, "TEST_TOKEN"),
+                strictService, auditRecorder);
+        MockMvc strictMockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new AdminApiExceptionHandler())
+                .build();
+
+        strictMockMvc.perform(get("/api/scenes/invoice/strict-sequence")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sceneId").value("invoice"))
+                .andExpect(jsonPath("$.currentSeq").value(10))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
+    }
 
     private static final String TOKEN = "test-admin-token";
 

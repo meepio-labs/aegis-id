@@ -21,6 +21,9 @@ public enum AdminPermission {
     /** 查看槽状态和槽级观测数据。 */
     SLOT_READ,
 
+    /** 查看严格连号独立序列状态。该权限不隐含任何写或修复能力。 */
+    STRICT_SEQUENCE_READ,
+
     /** 冻结槽。这是值班止损动作，授权后应尽量短路径执行。 */
     SLOT_FREEZE,
 

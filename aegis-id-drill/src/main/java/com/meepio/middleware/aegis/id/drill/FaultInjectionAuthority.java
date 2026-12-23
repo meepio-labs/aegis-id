@@ -7,6 +7,7 @@ import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
 
 import java.util.List;
@@ -155,6 +156,18 @@ public final class FaultInjectionAuthority implements AegisIdAuthority {
     @Override
     public Scene getScene(String sceneId) {
         return delegate.getScene(sceneId);
+    }
+
+    @Override
+    public List<Scene> listScenes(SceneQuery query) {
+        // 查询不是故障注入点。保持直接透传，避免把只读控制面查询
+        // 错误地演练成状态改变路径。
+        return delegate.listScenes(query);
+    }
+
+    @Override
+    public List<SlotState> listSlots(String sceneId) {
+        return delegate.listSlots(sceneId);
     }
 
     @Override

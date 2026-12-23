@@ -12,7 +12,7 @@
   - 55 bit localSeq
   - `id = (slotId << 55) | localSeq`
 - `UNIQUE_TREND` 场景、槽、授权、安装、小批领取和本地消费。
-- `STRICT_CONTIGUOUS` 显式拒绝创建，等待独立串行链路。
+- `STRICT_CONTIGUOUS` 独立串行链路，模式在场景创建时冻结且不可修改。
 - `range_id` 由调用方传入并在 DB 中唯一；同一授权重放返回原结果。
 - `LayeredAegisIdService` 可接入 range 意图存储：请求 DB 前先保存 `REQUESTED`，
   成功后保存 `GRANTED`，响应异常时保存 `UNCERTAIN`。
@@ -186,6 +186,9 @@
 - 内置 `VIEWER / ONCALL / OPERATOR / ADMIN` 角色和
   `AdminPermission` 能力权限，覆盖场景、槽、range、alloc、对账和审计。
 - 查询场景、槽、range 授权、alloc 观测和操作审计。
+- 场景分页查询，支持 `mode / status / ownerApp` 过滤。
+- 查询场景下全部槽，按 `slotId` 升序返回。
+- 查询严格连号场景的独立序列状态；未装配严格连号服务时返回 503。
 - 创建场景、创建槽、关闭场景。
 - 冻结槽、恢复槽和提升 DB_ONLY。
 - 单槽只读对账；未装配 `SegmentReconciler` 时返回 503，不伪造健康报告。
@@ -265,8 +268,8 @@
 
 | 模块 | 结果 |
 | --- | --- |
-| core | 27 个测试通过 |
-| mybatis | 16 个 H2 集成测试通过（含严格连号事务语义） |
+| core | 29 个测试通过 |
+| mybatis | 19 个 H2 集成测试通过（含严格连号事务语义和场景 / 槽查询） |
 | redis | 6 个测试通过（含 Socket + RESP 协议测试） |
 | spring | 编译通过 |
 | spring-boot-starter | 7 个自动装配测试通过 |
@@ -274,7 +277,7 @@
 | registry-api | 8 个测试通过 |
 | server | 8 个测试通过 |
 | client | 19 个测试通过 |
-| admin | 19 个测试通过 |
+| admin | 26 个测试通过 |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -353,14 +356,13 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 - 公司 SSO / RBAC 的具体适配（安全 SPI 已提供）；
 - 审批流；
 - 审计持久化和导出；
-- 场景列表接口（当前 `AegisIdAuthority` 尚无 list-all-scenes 查询）；
 - 批量巡检、容量报表和告警工作台；
 - 高危操作的二次审批和分权执行。
 
 ### 严格连号
 
 `STRICT_CONTIGUOUS` 独立串行链路已实现，包含独立序列表、事务绑定发号和通用号段路径隔离。
-尚未实现的是管理后台专属入口、业务事务模板封装和严格连号审批流。
+尚未实现的是业务事务模板封装、严格连号审批流和专属控制台页面。
 
 ### 服务形态与注册中心适配
 
@@ -400,6 +402,6 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。
-8. 管理后台完成 SSO / RBAC、审批流、持久化审计和场景列表能力。
+8. 管理后台完成 SSO / RBAC、审批流和持久化审计能力。
 
 在这些项完成前，当前版本的定位是协议验证和集成开发基线。

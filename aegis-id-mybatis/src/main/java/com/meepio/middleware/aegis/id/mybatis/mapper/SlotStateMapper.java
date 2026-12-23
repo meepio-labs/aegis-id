@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.util.Date;
+import java.util.List;
 
 /**
  * 槽状态表的 MyBatis Mapper。
@@ -29,6 +30,19 @@ public interface SlotStateMapper {
             + "WHERE scene_id = #{sceneId} AND slot_id = #{slotId}")
     SlotStateEntity selectBySceneAndSlot(@Param("sceneId") String sceneId,
                                          @Param("slotId") int slotId);
+
+    /**
+     * 管理后台查询场景下全部槽状态。
+     *
+     * <p>按 slot_id 排序，便于页面按逻辑槽顺序展示。V1 布局的槽上限为
+     * 256，因此当前不需要槽分页；未来扩展布局时必须先升级该协议。</p>
+     */
+    @Select("SELECT scene_id AS sceneId, slot_id AS slotId, epoch AS epoch, "
+            + "route_version AS routeVersion, authorized_end AS authorizedEnd, "
+            + "runtime_state AS runtimeState, owner AS owner, version AS version, "
+            + "updated_at AS updatedAt FROM id_slot_state "
+            + "WHERE scene_id = #{sceneId} ORDER BY slot_id")
+    List<SlotStateEntity> listBySceneId(@Param("sceneId") String sceneId);
 
     /**
      * 以行锁读取槽状态，用于授权和控制面操作。

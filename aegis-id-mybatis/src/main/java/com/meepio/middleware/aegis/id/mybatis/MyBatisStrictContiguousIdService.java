@@ -3,6 +3,8 @@ package com.meepio.middleware.aegis.id.mybatis;
 import com.meepio.middleware.aegis.id.core.AegisIdException;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceState;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceStatus;
 import com.meepio.middleware.aegis.id.core.model.Scene;
 import com.meepio.middleware.aegis.id.core.model.SceneStatus;
 import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
@@ -108,6 +110,40 @@ public final class MyBatisStrictContiguousIdService implements StrictContiguousI
             throw new AegisIdException("scene not found: " + sceneId);
         }
         return toScene(entity);
+    }
+
+    /**
+     * 查询严格连号独立序列的只读状态。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>读取场景契约并确认 mode 为 STRICT_CONTIGUOUS；</li>
+     *   <li>读取独立序列行；</li>
+     *   <li>把 DB 字符串状态转换为核心枚举并返回。</li>
+     * </ol>
+     *
+     * <p>该方法不加行锁，也不会推进状态；它只服务管理后台可见性。</p>
+     */
+    @Override
+    public StrictSequenceState getSequence(String sceneId) {
+        validateSceneId(sceneId);
+        SceneEntity scene = sceneMapper().selectBySceneId(sceneId);
+        if (scene == null) {
+            throw new AegisIdException("scene not found: " + sceneId);
+        }
+        if (!IdMode.STRICT_CONTIGUOUS.name().equals(scene.getMode())) {
+            throw new AegisIdException("scene is not STRICT_CONTIGUOUS: " + sceneId);
+        }
+
+        StrictSequenceEntity entity = strictSequenceMapper().selectBySceneId(sceneId);
+        if (entity == null) {
+            throw new AegisIdException("strict sequence not found: " + sceneId);
+        }
+        return new StrictSequenceState(
+                entity.getSceneId(),
+                entity.getCurrentSeq(),
+                entity.getMaxSeq(),
+                StrictSequenceStatus.valueOf(entity.getStatus()));
     }
 
     @Override

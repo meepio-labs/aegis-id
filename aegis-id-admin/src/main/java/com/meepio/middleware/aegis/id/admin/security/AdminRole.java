@@ -21,6 +21,7 @@ public enum AdminRole {
     VIEWER(EnumSet.of(
             AdminPermission.SCENE_READ,
             AdminPermission.SLOT_READ,
+            AdminPermission.STRICT_SEQUENCE_READ,
             AdminPermission.RANGE_READ,
             AdminPermission.ALLOCATION_READ,
             AdminPermission.RECONCILIATION_READ,
@@ -31,6 +32,7 @@ public enum AdminRole {
     ONCALL(EnumSet.of(
             AdminPermission.SCENE_READ,
             AdminPermission.SLOT_READ,
+            AdminPermission.STRICT_SEQUENCE_READ,
             AdminPermission.RANGE_READ,
             AdminPermission.ALLOCATION_READ,
             AdminPermission.RECONCILIATION_READ,
@@ -43,6 +45,7 @@ public enum AdminRole {
             AdminPermission.SCENE_READ,
             AdminPermission.SCENE_WRITE,
             AdminPermission.SLOT_READ,
+            AdminPermission.STRICT_SEQUENCE_READ,
             AdminPermission.RANGE_READ,
             AdminPermission.ALLOCATION_READ,
             AdminPermission.RECONCILIATION_READ,

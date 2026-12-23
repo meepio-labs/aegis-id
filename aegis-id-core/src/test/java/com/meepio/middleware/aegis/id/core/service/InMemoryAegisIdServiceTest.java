@@ -8,6 +8,7 @@ import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.RangeGrantStatus;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.SceneStatus;
 import com.meepio.middleware.aegis.id.core.model.SlotRuntimeState;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
@@ -18,6 +19,52 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
 public class InMemoryAegisIdServiceTest {
+
+    @Test
+    public void shouldListScenesWithFiltersAndStablePagination() {
+        InMemoryAegisIdService service = new InMemoryAegisIdService(new AegisIdSettings());
+        service.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "order-app");
+        service.createScene("payment", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "payment-app");
+
+        java.util.List<Scene> all = service.listScenes(
+                new SceneQuery(10, 0, null, SceneStatus.ACTIVE, null));
+        java.util.List<Scene> secondPage = service.listScenes(
+                new SceneQuery(1, 1, null, SceneStatus.ACTIVE, null));
+        java.util.List<Scene> filtered = service.listScenes(
+                new SceneQuery(10, 0, null, null, "payment-app"));
+
+        assertEquals(2, all.size());
+        assertEquals("order", all.get(0).getSceneId());
+        assertEquals("payment", all.get(1).getSceneId());
+        assertEquals(1, secondPage.size());
+        assertEquals("payment", secondPage.get(0).getSceneId());
+        assertEquals(1, filtered.size());
+        assertEquals("payment", filtered.get(0).getSceneId());
+    }
+
+    @Test
+    public void shouldListSlotsInSlotIdOrderAndRejectUnknownScene() {
+        InMemoryAegisIdService service = new InMemoryAegisIdService(new AegisIdSettings());
+        service.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "order-app");
+        service.createSlot("order", 5, 1L, 1L, "owner-5");
+        service.createSlot("order", 1, 1L, 1L, "owner-1");
+
+        java.util.List<SlotState> slots = service.listSlots("order");
+
+        assertEquals(2, slots.size());
+        assertEquals(1, slots.get(0).getSlotId());
+        assertEquals(5, slots.get(1).getSlotId());
+
+        try {
+            service.listSlots("missing");
+            fail("unknown scene must not be treated as an empty slot list");
+        } catch (AegisIdException expected) {
+            // 管理后台需要区分“场景不存在”和“场景存在但没有槽”。
+        }
+    }
 
     @Test
     public void shouldCreateSceneAuthorizeAndAllocate() {

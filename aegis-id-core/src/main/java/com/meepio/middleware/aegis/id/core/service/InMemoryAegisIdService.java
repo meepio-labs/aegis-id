@@ -10,12 +10,14 @@ import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.RangeGrantStatus;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.SceneStatus;
 import com.meepio.middleware.aegis.id.core.model.SlotRuntimeState;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -317,6 +319,73 @@ public final class InMemoryAegisIdService implements AegisIdService, AegisIdAuth
     @Override
     public Scene getScene(String sceneId) {
         return scenes.get(sceneId);
+    }
+
+    /**
+     * 内存实现的分页场景查询。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>校验分页参数；</li>
+     *   <li>按 mode / status / ownerApp 过滤；</li>
+     *   <li>按 sceneId 稳定排序，避免 ConcurrentHashMap 遍历顺序影响页面；</li>
+     *   <li>执行 offset + limit 截取。</li>
+     * </ol>
+     */
+    @Override
+    public synchronized List<Scene> listScenes(SceneQuery query) {
+        if (query == null) {
+            throw new AegisIdException("query must not be null");
+        }
+        query.validate();
+        String ownerApp = query.getOwnerApp();
+        List<Scene> result = new ArrayList<Scene>();
+        for (Scene scene : scenes.values()) {
+            if (query.getMode() != null && scene.getMode() != query.getMode()) {
+                continue;
+            }
+            if (query.getStatus() != null && scene.getStatus() != query.getStatus()) {
+                continue;
+            }
+            if (ownerApp != null && !ownerApp.equals(scene.getOwnerApp())) {
+                continue;
+            }
+            result.add(scene);
+        }
+        Collections.sort(result, new Comparator<Scene>() {
+            @Override
+            public int compare(Scene left, Scene right) {
+                return left.getSceneId().compareTo(right.getSceneId());
+            }
+        });
+        int fromIndex = Math.min(query.getOffset(), result.size());
+        int toIndex = Math.min(fromIndex + query.getLimit(), result.size());
+        return Collections.unmodifiableList(
+                new ArrayList<Scene>(result.subList(fromIndex, toIndex)));
+    }
+
+    /**
+     * 内存实现按场景列槽。
+     *
+     * <p>先校验 scene 存在，再按 slotId 排序。这样空场景和不存在场景
+     * 能被管理后台区分，不会都表现成空列表。</p>
+     */
+    @Override
+    public synchronized List<SlotState> listSlots(String sceneId) {
+        requireScene(sceneId);
+        List<SlotState> result = new ArrayList<SlotState>();
+        for (SlotState slot : slots.values()) {
+            if (sceneId.equals(slot.getSceneId())) {
+                result.add(slot);
+            }
+        }
+        Collections.sort(result, new Comparator<SlotState>() {
+            @Override
+            public int compare(SlotState left, SlotState right) {
+                return Integer.compare(left.getSlotId(), right.getSlotId());
+            }
+        });
+        return Collections.unmodifiableList(result);
     }
 
     @Override

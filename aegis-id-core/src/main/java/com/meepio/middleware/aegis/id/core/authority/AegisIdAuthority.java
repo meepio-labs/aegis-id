@@ -5,6 +5,7 @@ import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
 
 import java.util.List;
@@ -62,6 +63,22 @@ public interface AegisIdAuthority {
     void closeScene(String sceneId);
 
     Scene getScene(String sceneId);
+
+    /**
+     * 权威层分页查询场景。
+     *
+     * <p>实现应把过滤条件下推到数据库，并返回稳定排序。查询是只读操作，
+     * 不改变授权边界或状态机。</p>
+     */
+    List<Scene> listScenes(SceneQuery query);
+
+    /**
+     * 权威层查询场景下全部槽。
+     *
+     * <p>sceneId 必须存在；未知场景应返回“not found”语义，不能伪装成
+     * 空列表，避免管理后台误以为场景已创建但没有槽。</p>
+     */
+    List<SlotState> listSlots(String sceneId);
 
     SlotState getSlotState(String sceneId, int slotId);
 

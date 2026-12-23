@@ -1,6 +1,7 @@
 package com.meepio.middleware.aegis.id.core.strict;
 
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceState;
 
 /**
  * 严格连号模式的独立服务接口。
@@ -32,6 +33,14 @@ public interface StrictContiguousIdService {
 
     /** 查询严格连号场景契约，供控制台或测试确认模式与布局。 */
     Scene getScene(String sceneId);
+
+    /**
+     * 查询严格连号独立序列状态。
+     *
+     * <p>只读操作，用于管理后台展示 currentSeq、maxSeq 和 ACTIVE/CLOSED。
+     * 该状态不用于回收号码；观测到异常时应冻结或人工审计。</p>
+     */
+    StrictSequenceState getSequence(String sceneId);
 
     /** 关闭严格连号场景，之后禁止继续领取编号。 */
     void closeScene(String sceneId);

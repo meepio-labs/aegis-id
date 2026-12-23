@@ -9,6 +9,7 @@ import com.meepio.middleware.aegis.id.core.model.AllocStatus;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.RangeGrantStatus;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.SceneStatus;
 import com.meepio.middleware.aegis.id.core.model.SlotRuntimeState;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
@@ -527,7 +528,19 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
                     throw new AegisIdException("scene state changed during close");
                 }
 
-                // Step 3：控制操作与状态变化同事务提交，形成可审计记录。
+                // Step 3：严格连号场景必须同步关闭独立序列行。
+                // 场景行和序列行同事务提交，避免出现“场景 CLOSED 但序列
+                // 仍 ACTIVE”的混合状态；后者可能让调用方误以为仍可发号。
+                if (scene.getMode() == IdMode.STRICT_CONTIGUOUS) {
+                    int sequenceUpdated = strictSequenceMapper().updateStatus(
+                            sceneId, "ACTIVE", "CLOSED", now());
+                    if (sequenceUpdated != 1) {
+                        throw new AegisIdException(
+                                "strict sequence state changed during close");
+                    }
+                }
+
+                // Step 4：控制操作与状态变化同事务提交，形成可审计记录。
                 insertControl(UUID.randomUUID().toString(), sceneId, null, "CLOSE_SCENE",
                         0L, 0L, "system", "SUCCESS", "scene closed");
                 return null;
@@ -542,6 +555,33 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
             throw new AegisIdException("scene not found: " + sceneId);
         }
         return scene;
+    }
+
+    @Override
+    public List<Scene> listScenes(SceneQuery query) {
+        if (query == null) {
+            throw new AegisIdException("query must not be null");
+        }
+        // 查询对象自身完成分页边界校验；DB 层不再接受超大 limit。
+        query.validate();
+        List<Scene> result = new ArrayList<Scene>();
+        for (SceneEntity entity : sceneMapper().list(query)) {
+            result.add(toScene(entity));
+        }
+        return result;
+    }
+
+    @Override
+    public List<SlotState> listSlots(String sceneId) {
+        // 先确认场景存在。未知场景必须表现为 404，不能等价为空槽列表。
+        if (sceneMapper().selectBySceneId(sceneId) == null) {
+            throw new AegisIdException("scene not found: " + sceneId);
+        }
+        List<SlotState> result = new ArrayList<SlotState>();
+        for (SlotStateEntity entity : slotStateMapper().listBySceneId(sceneId)) {
+            result.add(toSlot(entity));
+        }
+        return result;
     }
 
     @Override
