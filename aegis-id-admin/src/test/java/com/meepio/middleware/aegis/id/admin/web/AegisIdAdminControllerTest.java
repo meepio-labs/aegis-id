@@ -1,11 +1,13 @@
 package com.meepio.middleware.aegis.id.admin.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.meepio.middleware.aegis.id.admin.api.ApprovalDecisionRequest;
 import com.meepio.middleware.aegis.id.admin.api.AuditExportRequest;
 import com.meepio.middleware.aegis.id.admin.api.CloseSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.BusinessReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSlotRequest;
+import com.meepio.middleware.aegis.id.admin.api.CreateApprovalRequest;
 import com.meepio.middleware.aegis.id.admin.api.FreezeSlotRequest;
 import com.meepio.middleware.aegis.id.admin.api.PromoteDbOnlyRequest;
 import com.meepio.middleware.aegis.id.admin.api.ReconcileRequest;
@@ -13,8 +15,12 @@ import com.meepio.middleware.aegis.id.admin.api.ResumeSlotRequest;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
 import com.meepio.middleware.aegis.id.admin.audit.InMemoryAdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalRecord;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
+import com.meepio.middleware.aegis.id.admin.approval.InMemoryAdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.boot.AdminTokenVerifier;
 import com.meepio.middleware.aegis.id.admin.security.AdminRole;
+import com.meepio.middleware.aegis.id.admin.security.AdminPermission;
 import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.web.AdminAuthenticationException;
@@ -48,9 +54,12 @@ import org.junit.Before;
 import org.junit.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -304,6 +313,7 @@ public class AegisIdAdminControllerTest {
     private SegmentReconciler reconciler;
     private ReconciliationReportStore reportStore;
     private InMemoryAdminAuditRecorder auditRecorder;
+    private AdminApprovalService approvalService;
     private MockMvc mockMvc;
 
     @Before
@@ -315,9 +325,14 @@ public class AegisIdAdminControllerTest {
         reportStore = new InMemoryReconciliationReportStore(100);
 
         auditRecorder = new InMemoryAdminAuditRecorder(100);
+        approvalService = new AdminApprovalService(
+                new InMemoryAdminApprovalStore(100));
         AegisIdAdminController controller = new AegisIdAdminController(
                 service, reconciler, reportStore,
-                new AdminTokenVerifier(TOKEN), auditRecorder);
+                new StaticTokenAdminSecurityManager(
+                        new AdminTokenVerifier(TOKEN), "local-admin",
+                        "Local Admin", AdminRole.ADMIN, "LOCAL_TOKEN"),
+                null, null, approvalService, auditRecorder);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new AdminApiExceptionHandler())
                 .build();
@@ -331,6 +346,116 @@ public class AegisIdAdminControllerTest {
         request.setSampleLimit(sampleLimit);
         request.setReason("business sample reconciliation");
         return request;
+    }
+
+    /**
+     * 直接准备一张已通过审批的审批单。
+     *
+     * <p>测试中的 HTTP 主体是 local-admin，因此这里用 approver-001 作为
+     * 第二审批人，验证“发起人与审批人必须分离”。审批单的 targetSnapshot
+     * 使用显式快照，避免测试依赖权威状态的 JSON 格式。</p>
+     */
+    private String approvedApprovalId(String operationType,
+                                      String sceneId,
+                                      Integer slotId) {
+        CreateApprovalRequest request = new CreateApprovalRequest();
+        request.setOperationType(operationType);
+        request.setSceneId(sceneId);
+        request.setSlotId(slotId);
+        request.setReason("test approved operation");
+        request.setTargetSnapshot("scene=" + sceneId
+                + (slotId == null ? "" : ",slot=" + slotId));
+        AdminApprovalRecord submitted = approvalService.submit(request,
+                principal("local-admin"), "test target", 1L);
+        approvalService.approve(submitted.getApprovalId(),
+                principal("approver-001"), "approved for test", 2L);
+        return submitted.getApprovalId();
+    }
+
+    /** 构造服务端主体；测试不信任请求体 operator 字段。 */
+    private static AdminPrincipal principal(String userId) {
+        return new AdminPrincipal(userId, userId,
+                java.util.Collections.singleton(AdminRole.ADMIN),
+                "TEST", java.util.Collections.<String, String>emptyMap());
+    }
+
+    /** 创建一个能区分发起人和审批人的 MockMvc。 */
+    private MockMvc dualPrincipalMockMvc() {
+        AegisIdAdminController controller = new AegisIdAdminController(
+                service, reconciler, reportStore,
+                new DualTokenAdminSecurityManager(), null, null,
+                approvalService, auditRecorder);
+        return MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new AdminApiExceptionHandler())
+                .build();
+    }
+
+    /** 提交并审批一张 CREATE_SCENE 单，返回待消费的 approvalId。 */
+    private String submitAndApproveCreateScene(MockMvc targetMockMvc,
+                                               String sceneId,
+                                               String approverToken)
+            throws Exception {
+        CreateApprovalRequest approvalRequest = new CreateApprovalRequest();
+        approvalRequest.setOperationType("CREATE_SCENE");
+        approvalRequest.setSceneId(sceneId);
+        approvalRequest.setReason("create production scene");
+        approvalRequest.setTargetSnapshot("scene=" + sceneId);
+
+        MvcResult submitResult = targetMockMvc.perform(post("/api/approvals")
+                        .header(AegisIdAdminController.TOKEN_HEADER, "requester-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(approvalRequest)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.status").value("PENDING"))
+                .andReturn();
+        String approvalId = objectMapper.readTree(
+                submitResult.getResponse().getContentAsString())
+                .path("result").path("approvalId").asText();
+
+        ApprovalDecisionRequest decision = new ApprovalDecisionRequest();
+        decision.setReason("approval test");
+        decision.setDecisionReason("business contract confirmed");
+        targetMockMvc.perform(post("/api/approvals/" + approvalId + "/approve")
+                        .header(AegisIdAdminController.TOKEN_HEADER, approverToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(decision)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.status").value("APPROVED"));
+        return approvalId;
+    }
+
+    /**
+     * 双主体 Token 安全管理器。
+     *
+     * <p>生产 SSO 不应复用该实现；这里只是为了验证 HTTP 审批协议中，
+     * 发起人和审批人来自服务端认证主体且必须分离。</p>
+     */
+    private static final class DualTokenAdminSecurityManager
+            implements AdminSecurityManager {
+        private final Map<String, AdminPrincipal> principals =
+                new HashMap<String, AdminPrincipal>();
+
+        private DualTokenAdminSecurityManager() {
+            principals.put("requester-token", principal("requester-001"));
+            principals.put("approver-token", principal("approver-001"));
+        }
+
+        @Override
+        public AdminPrincipal authenticate(String presentedToken) {
+            AdminPrincipal principal = principals.get(presentedToken);
+            if (principal == null) {
+                throw new AdminAuthenticationException("unknown token");
+            }
+            return principal;
+        }
+
+        @Override
+        public void requirePermission(AdminPrincipal principal,
+                AdminPermission permission) {
+            if (principal == null || !AdminRole.ADMIN.implies(permission)) {
+                throw new AdminAuthorizationException("permission denied");
+            }
+        }
     }
 
     /**
@@ -424,6 +549,110 @@ public class AegisIdAdminControllerTest {
     }
 
     @Test
+    public void shouldCreateSceneOnlyAfterDualApprovalAndRejectReuse()
+            throws Exception {
+        MockMvc approvalMockMvc = dualPrincipalMockMvc();
+        String approvalId = submitAndApproveCreateScene(
+                approvalMockMvc, "order", "approver-token");
+
+        CreateSceneRequest request = new CreateSceneRequest();
+        request.setSceneId("order");
+        request.setMode(IdMode.UNIQUE_TREND);
+        request.setLayout(IdLayout.V1_SLOT8_SEQ55);
+        request.setOwnerApp("order-app");
+        request.setConfirmed(true);
+        request.setReason("approved by second reviewer");
+        request.setApprovalId(approvalId);
+
+        approvalMockMvc.perform(post("/api/scenes")
+                        .header(AegisIdAdminController.TOKEN_HEADER, "requester-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.sceneId").value("order"));
+
+        approvalMockMvc.perform(get("/api/approvals/" + approvalId)
+                        .header(AegisIdAdminController.TOKEN_HEADER, "approver-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONSUMED"));
+
+        // 同一张审批单不能再次用于任何高危动作。即使底层动作幂等失败，
+        // consume 也会先因 CONSUMED 状态返回 409。
+        approvalMockMvc.perform(post("/api/scenes")
+                        .header(AegisIdAdminController.TOKEN_HEADER, "requester-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CONFLICT"));
+    }
+
+    @Test
+    public void shouldRejectApprovalWhenRequesterApprovesOwnRequest()
+            throws Exception {
+        MockMvc approvalMockMvc = dualPrincipalMockMvc();
+        CreateApprovalRequest approvalRequest = new CreateApprovalRequest();
+        approvalRequest.setOperationType("CREATE_SCENE");
+        approvalRequest.setSceneId("order");
+        approvalRequest.setReason("self approval must fail");
+        approvalRequest.setTargetSnapshot("scene=order");
+
+        MvcResult submitResult = approvalMockMvc.perform(post("/api/approvals")
+                        .header(AegisIdAdminController.TOKEN_HEADER, "requester-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(approvalRequest)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String approvalId = objectMapper.readTree(
+                submitResult.getResponse().getContentAsString())
+                .path("result").path("approvalId").asText();
+
+        ApprovalDecisionRequest decision = new ApprovalDecisionRequest();
+        decision.setReason("self approval");
+        decision.setDecisionReason("same user tries to approve");
+        approvalMockMvc.perform(post("/api/approvals/" + approvalId + "/approve")
+                        .header(AegisIdAdminController.TOKEN_HEADER, "requester-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(decision)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        approvalMockMvc.perform(get("/api/approvals/" + approvalId)
+                        .header(AegisIdAdminController.TOKEN_HEADER, "requester-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+    }
+
+    @Test
+    public void shouldRejectHighRiskActionWhenApprovalTargetDoesNotMatch()
+            throws Exception {
+        MockMvc approvalMockMvc = dualPrincipalMockMvc();
+        String approvalId = submitAndApproveCreateScene(
+                approvalMockMvc, "order", "approver-token");
+
+        CreateSceneRequest request = new CreateSceneRequest();
+        request.setSceneId("payment");
+        request.setMode(IdMode.UNIQUE_TREND);
+        request.setLayout(IdLayout.V1_SLOT8_SEQ55);
+        request.setOwnerApp("payment-app");
+        request.setConfirmed(true);
+        request.setReason("wrong target scene");
+        request.setApprovalId(approvalId);
+
+        approvalMockMvc.perform(post("/api/scenes")
+                        .header(AegisIdAdminController.TOKEN_HEADER, "requester-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_ARGUMENT"));
+
+        // 目标不匹配不能消费审批单；后续正确目标仍可使用。
+        approvalMockMvc.perform(get("/api/approvals/" + approvalId)
+                        .header(AegisIdAdminController.TOKEN_HEADER, "approver-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+    }
+
+    @Test
     public void shouldCreateSceneAndSlotWithExplicitConfirmation() throws Exception {
         CreateSceneRequest sceneRequest = new CreateSceneRequest();
         sceneRequest.setSceneId("order");
@@ -434,6 +663,8 @@ public class AegisIdAdminControllerTest {
         sceneRequest.setConfirmed(true);
         sceneRequest.setOperator("ops");
         sceneRequest.setReason("initial scene");
+        sceneRequest.setApprovalId(
+                approvedApprovalId("CREATE_SCENE", "order", null));
 
         mockMvc.perform(post("/api/scenes")
                         .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
@@ -502,6 +733,8 @@ public class AegisIdAdminControllerTest {
         promoteRequest.setConfirmText("PROMOTE_DB_ONLY");
         promoteRequest.setOperator("oncall");
         promoteRequest.setReason("redis rollback; skip uncertain tail");
+        promoteRequest.setApprovalId(
+                approvedApprovalId("PROMOTE_DB_ONLY", "order", 3));
 
         mockMvc.perform(post("/api/slots/order/3/promote-db-only")
                         .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
@@ -526,6 +759,8 @@ public class AegisIdAdminControllerTest {
         request.setConfirmText("PROMOTE_DB_ONLY");
         request.setOperator("oncall");
         request.setReason("stale request");
+        request.setApprovalId(
+                approvedApprovalId("PROMOTE_DB_ONLY", "order", 3));
 
         mockMvc.perform(post("/api/slots/order/3/promote-db-only")
                         .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
@@ -671,6 +906,8 @@ public class AegisIdAdminControllerTest {
         request.setConfirmed(true);
         request.setOperator("ops");
         request.setReason("audit test");
+        request.setApprovalId(
+                approvedApprovalId("CREATE_SCENE", "order", null));
 
         mockMvc.perform(post("/api/scenes")
                         .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
@@ -706,6 +943,8 @@ public class AegisIdAdminControllerTest {
         request.setOwnerApp("order-app");
         request.setConfirmed(true);
         request.setReason("trusted operator test");
+        request.setApprovalId(
+                approvedApprovalId("CREATE_SCENE", "order", null));
 
         mockMvc.perform(post("/api/scenes")
                         .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)

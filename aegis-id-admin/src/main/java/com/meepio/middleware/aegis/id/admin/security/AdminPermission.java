@@ -54,5 +54,19 @@ public enum AdminPermission {
      * <p>导出是读取型高危动作，可能带出操作人、原因和故障信息，因此与
      * AUDIT_READ 分离，不能因为能查看审计就默认能批量导出。</p>
      */
-    AUDIT_EXPORT
+    AUDIT_EXPORT,
+
+    /** 查询内置管理审批单和审批历史。 */
+    APPROVAL_READ,
+
+    /** 提交或撤销高危操作审批申请。撤销仅允许发起人操作。 */
+    APPROVAL_REQUEST,
+
+    /**
+     * 审批或拒绝高危操作申请。
+     *
+     * <p>该权限只表示“可成为审批人”，服务仍强制审批人不能是发起人；
+     * 审批通过也不会绕过原高危操作所需的执行权限。</p>
+     */
+    APPROVAL_DECIDE
 }

@@ -676,7 +676,9 @@ operationId,operationType,sceneId,slotId,operator,principalSource,status,timesta
 → 填写操作原因与工单号
 → 选择期望状态
 → 权限校验
-→ 审批（如需要）
+→ 提交内置审批（如需要）
+→ 另一个主体审批通过
+→ 发起人携带 approvalId 执行
 → 二次确认
 → 后端条件更新
 → 展示 expected vs actual
@@ -691,6 +693,7 @@ operationId,operationType,sceneId,slotId,operator,principalSource,status,timesta
 | 字段 | 要求 |
 |---|---|
 | reason | 必填，不少于 20 字 |
+| approval_id | 已实现高危动作必填，必须是未消费的 APPROVED 审批单 |
 | incident_id | P0/P1 必填 |
 | ticket_id | 可选 |
 | expected_epoch | 系统读取，不可编辑 |
@@ -704,10 +707,11 @@ operationId,operationType,sceneId,slotId,operator,principalSource,status,timesta
 |---|---|
 | 冻结补段 | 输入 scene_id |
 | 冻结槽 | 输入 scene_id + slot_id |
-| DB_ONLY | 审批 + 输入 scene_id + slot_id |
-| epoch 提升 | 双人审批 + 输入 scene_id + slot_id + expected_epoch |
-| 废弃区间 | 双人审批 + 输入 range_id 或 alloc_id |
-| 槽迁移 | 双人审批 + 输入 scene_id + slot_id + route_version |
+| 创建场景 | 内置审批 + confirmed=true |
+| 恢复槽 | 内置审批 + approved=true + 精确 RESUME_SLOT |
+| 关闭场景 | 内置审批 + approved=true + 精确 CLOSE_SCENE |
+| DB_ONLY | 内置审批 + approved=true + 输入 scene_id + slot_id + entry_isolated + expected_epoch |
+| epoch 提升 / 废弃区间 / 槽迁移 | 当前未实现端到端动作，设计口径保留双人审批 |
 
 ## 8.2 冻结补段
 
@@ -840,10 +844,30 @@ DB 条件更新 epoch = epoch + 1
 
 审批要求：
 
-- 审批人不能是操作人
+- 当前工程已内置审批单，状态为 `PENDING / APPROVED / REJECTED / CANCELED / CONSUMED`
+- 发起人与审批人必须分离，发起人不能审批自己的申请
+- `APPROVED -> CONSUMED` 在底层动作前执行，且只能成功一次
+- 消费时操作类型、场景、槽和发起人必须完全匹配
+- 底层动作失败后审批单保持 CONSUMED，如需重试必须重新申请
 - P0 场景可先执行冻结，再补审批
 - 审批记录包含权威状态快照
 - 审批通过后状态变化仍以后端条件更新为准
+
+当前内置审批覆盖 `CREATE_SCENE / RESUME_SLOT / CLOSE_SCENE / PROMOTE_DB_ONLY`
+四个已实现高危动作。审批 API 为：
+
+```text
+POST /api/approvals
+POST /api/approvals/{approvalId}/approve
+POST /api/approvals/{approvalId}/reject
+POST /api/approvals/{approvalId}/cancel
+GET  /api/approvals/{approvalId}
+GET  /api/approvals
+```
+
+审批权限拆分为 `APPROVAL_READ`、`APPROVAL_REQUEST`、`APPROVAL_DECIDE`。
+发起人和审批人分离由权限与协议共同保证；不要把“发起审批”与“审批决策”
+授予同一单人账号。
 
 ### 9.3 当前工程实现边界
 
@@ -854,11 +878,15 @@ DB 条件更新 epoch = epoch + 1
 - EXTERNAL 模式要求宿主提供公司 SSO / RBAC 适配，缺失时启动失败；
 - 所有端点按能力权限授权，写权限不足返回 403；
 - 审计 operator / principalSource 来自服务端认证主体，请求体 operator 已废弃。
+- 已内置审批状态机、审批权限、审批 API、审批持久化和一次性消费协议；
+  有 MyBatis 基础设施时自动写入 `id_admin_approval_record`，无 DB 时退回
+  容量受控的内存实现。内存容量由 `aegis.id.admin.approval-capacity`
+  控制，默认 1000；到达上限后拒绝新审批单，不静默丢弃历史证据。
 
 该底座不等于完整产品权限系统。资源级隔离（例如“业务研发只能查看自有场景”）、
-审批流、强制下线、账号生命周期和审计导出仍需公司 SSO / RBAC / 审批平台完成。
+公司统一审批平台适配、强制下线、账号生命周期仍需公司 SSO / RBAC 完成。
 当前工程已内置 `AUDITOR` 角色、审计持久化和同步 CSV 导出；仍需补齐的是
-公司身份系统对接、资源级隔离、审批流、强制下线和异步导出任务。
+公司身份系统对接、资源级隔离、审批页面、强制下线和异步导出任务。
 
 ## 10. API 契约原则
 
@@ -891,6 +919,13 @@ POST   /api/business-reconciliations
 GET    /api/audits/operations
 GET    /api/audits/operations/{operationId}
 POST   /api/audits/exports
+
+POST   /api/approvals
+POST   /api/approvals/{approvalId}/approve
+POST   /api/approvals/{approvalId}/reject
+POST   /api/approvals/{approvalId}/cancel
+GET    /api/approvals/{approvalId}
+GET    /api/approvals
 ```
 
 当前实现说明：`POST /api/reconciliations` 是只读对账动作；执行成功后会把
@@ -992,6 +1027,7 @@ POST   /api/audits/exports
 7. 基础告警入口
 8. range_id / alloc_id 查询
 9. 权限矩阵
+10. 已实现高危动作的内置审批流
 
 ### 13.2 第二阶段
 
@@ -1000,7 +1036,7 @@ POST   /api/audits/exports
 3. DB_ONLY 控制台
 4. 对账中心
 5. 重复与跳号事件闭环
-6. 审批流
+6. 审批待办页面
 7. 审计导出
 
 ### 13.3 第三阶段
@@ -1016,6 +1052,7 @@ POST   /api/audits/exports
 - 无法在界面上直接编辑 `epoch`、`authorized_end`、`cursor`。
 - 模式和 ID 布局创建后界面无修改入口。
 - 所有高危操作都有 reason、operator、operation_id、expected/actual 状态。
+- 高危操作执行前必须消费匹配目标的 APPROVED 审批单；同一审批单不能执行两次。
 - 冻结补段和冻结槽在演练中满足路径时长要求。
 - 权限不足时操作不可见或禁用，并说明原因。
 - 条件更新失败时展示冲突，不允许覆盖。
@@ -1026,7 +1063,7 @@ POST   /api/audits/exports
 
 ## 15. 待确认事项
 
-1. 场景创建审批流是接入公司统一审批还是平台内置审批。
+1. 已实现的四个高危动作保持平台内置审批；公司统一审批平台何时接入。
 2. 是否需要业务方自助创建测试场景。
 3. DB_ONLY 的自动触发阈值是否允许平台配置。
 4. 重复事件是否自动创建业务补偿工单。

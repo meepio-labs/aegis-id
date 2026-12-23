@@ -146,3 +146,34 @@ CREATE INDEX IF NOT EXISTS idx_id_admin_audit_type_time
 
 CREATE INDEX IF NOT EXISTS idx_id_admin_audit_operator_time
     ON id_admin_audit_record (operator, timestamp_millis);
+
+CREATE TABLE IF NOT EXISTS id_admin_approval_record (
+    approval_id VARCHAR(36) NOT NULL,
+    operation_type VARCHAR(32) NOT NULL,
+    scene_id VARCHAR(64),
+    slot_id SMALLINT,
+    requester_id VARCHAR(64) NOT NULL,
+    requester_source VARCHAR(64) NOT NULL,
+    reason VARCHAR(512),
+    target_snapshot VARCHAR(4000) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    approver_id VARCHAR(64),
+    approver_source VARCHAR(64),
+    decision_reason VARCHAR(512),
+    created_at_millis BIGINT NOT NULL,
+    decided_at_millis BIGINT,
+    consumed_at_millis BIGINT,
+    recorded_at TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (approval_id),
+    CONSTRAINT ck_id_admin_approval_status CHECK (
+        status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELED', 'CONSUMED'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_id_admin_approval_created
+    ON id_admin_approval_record (created_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_admin_approval_scene_status
+    ON id_admin_approval_record (scene_id, status);
+
+CREATE INDEX IF NOT EXISTS idx_id_admin_approval_requester
+    ON id_admin_approval_record (requester_id, created_at_millis);

@@ -38,6 +38,15 @@ public class AdminConsoleProperties {
     private int auditCapacity = 500;
 
     /**
+     * 内存审批记录容量。
+     *
+     * <p>仅影响默认 InMemoryAdminApprovalStore。到达容量后提交新的审批单
+     * 会被拒绝，而不是静默丢弃历史证据。生产环境应提供 MyBatis 或公司
+     * 审批平台实现，该配置只用于本地开发与最小可用验证。</p>
+     */
+    private int approvalCapacity = 1000;
+
+    /**
      * 内存对账报告容量。
      *
      * <p>仅影响默认 InMemoryReconciliationReportStore。生产应提供数据库
@@ -72,6 +81,14 @@ public class AdminConsoleProperties {
         this.auditCapacity = auditCapacity;
     }
 
+    public int getApprovalCapacity() {
+        return approvalCapacity;
+    }
+
+    public void setApprovalCapacity(int approvalCapacity) {
+        this.approvalCapacity = approvalCapacity;
+    }
+
     public int getReconciliationCapacity() {
         return reconciliationCapacity;
     }
@@ -95,7 +112,8 @@ public class AdminConsoleProperties {
      * <ol>
      *   <li>只有 enabled=true 才继续校验；关闭状态允许 token 为空；</li>
      *   <li>token 必须非空白；</li>
-     *   <li>审计容量必须为正数，避免自动装配后立即无法记录操作。</li>
+     *   <li>审计与审批容量必须为正数，避免自动装配后立即无法记录操作
+     *       或提交审批单。</li>
      * </ol>
      */
     public void validateForEnabled() {
@@ -109,6 +127,10 @@ public class AdminConsoleProperties {
         if (reconciliationCapacity <= 0) {
             throw new IllegalStateException(
                     "aegis.id.admin.reconciliation-capacity must be positive");
+        }
+        if (approvalCapacity <= 0) {
+            throw new IllegalStateException(
+                    "aegis.id.admin.approval-capacity must be positive");
         }
         security.validateForEnabled(this);
     }

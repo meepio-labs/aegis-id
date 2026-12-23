@@ -157,3 +157,28 @@ CREATE TABLE IF NOT EXISTS id_admin_audit_record (
     CONSTRAINT ck_id_admin_audit_status CHECK (
         status IN ('SUBMITTED', 'SUCCESS', 'FAILED'))
 );
+
+CREATE TABLE IF NOT EXISTS id_admin_approval_record (
+    approval_id CHAR(36) NOT NULL,
+    operation_type VARCHAR(32) NOT NULL,
+    scene_id VARCHAR(64) NULL,
+    slot_id TINYINT UNSIGNED NULL,
+    requester_id VARCHAR(64) NOT NULL,
+    requester_source VARCHAR(64) NOT NULL,
+    reason VARCHAR(512) NULL,
+    target_snapshot VARCHAR(4000) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    approver_id VARCHAR(64) NULL,
+    approver_source VARCHAR(64) NULL,
+    decision_reason VARCHAR(512) NULL,
+    created_at_millis BIGINT UNSIGNED NOT NULL,
+    decided_at_millis BIGINT UNSIGNED NULL,
+    consumed_at_millis BIGINT UNSIGNED NULL,
+    recorded_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (approval_id),
+    KEY idx_id_admin_approval_created (created_at_millis),
+    KEY idx_id_admin_approval_scene_status (scene_id, status),
+    KEY idx_id_admin_approval_requester (requester_id, created_at_millis),
+    CONSTRAINT ck_id_admin_approval_status CHECK (
+        status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELED', 'CONSUMED'))
+);

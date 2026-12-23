@@ -2,9 +2,12 @@ package com.meepio.middleware.aegis.id.admin.web;
 
 import com.meepio.middleware.aegis.id.admin.api.AdminOperationRequest;
 import com.meepio.middleware.aegis.id.admin.api.AdminOperationResponse;
+import com.meepio.middleware.aegis.id.admin.api.ApprovalCancelRequest;
+import com.meepio.middleware.aegis.id.admin.api.ApprovalDecisionRequest;
 import com.meepio.middleware.aegis.id.admin.api.AuditExportRequest;
 import com.meepio.middleware.aegis.id.admin.api.BusinessReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.CloseSceneRequest;
+import com.meepio.middleware.aegis.id.admin.api.CreateApprovalRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSlotRequest;
 import com.meepio.middleware.aegis.id.admin.api.FreezeSlotRequest;
@@ -16,6 +19,11 @@ import com.meepio.middleware.aegis.id.admin.audit.AdminAuditExportResult;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditExporter;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalQuery;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalRecord;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalStatus;
+import com.meepio.middleware.aegis.id.admin.approval.InMemoryAdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.boot.AdminTokenVerifier;
 import com.meepio.middleware.aegis.id.admin.security.AdminPermission;
 import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
@@ -102,6 +110,14 @@ public final class AegisIdAdminController {
 
     /** 审计导出器：从审计存储读取记录并生成 CSV。 */
     private final AdminAuditExporter auditExporter;
+
+    /**
+     * 内置审批服务。
+     *
+     * <p>高危动作必须在执行前消费一张 APPROVED 审批单。审批人与发起人
+     * 分离、审批单一次性消费，是控制面双人复核的核心防线。</p>
+     */
+    private final AdminApprovalService approvalService;
 
     /**
      * 严格连号独立服务。
@@ -213,6 +229,35 @@ public final class AegisIdAdminController {
                                   StrictContiguousIdService strictContiguousIdService,
                                   BusinessIdSampleReconciler businessIdSampleReconciler,
                                   AdminAuditRecorder auditRecorder) {
+        this(service, reconciler, reportStore, securityManager,
+                strictContiguousIdService, businessIdSampleReconciler,
+                new AdminApprovalService(new InMemoryAdminApprovalStore(1000)),
+                auditRecorder);
+    }
+
+    /**
+     * 创建带内置审批服务的完整控制器。
+     *
+     * <p>这是生产推荐装配入口。审批服务必须有持久化存储；如果宿主尚未
+     * 提供 MyBatis 基础设施，自动装配会退回内存实现，仅适合演示环境。</p>
+     *
+     * @param service 发号服务
+     * @param reconciler 单槽只读对账器，可为 null
+     * @param reportStore 对账执行记录存储，可为 null
+     * @param securityManager 安全管理器
+     * @param strictContiguousIdService 严格连号独立服务，可为 null
+     * @param businessIdSampleReconciler 业务 ID 采样对账器，可为 null
+     * @param approvalService 内置审批服务，不可为 null
+     * @param auditRecorder 控制操作审计
+     */
+    public AegisIdAdminController(AegisIdService service,
+                                  SegmentReconciler reconciler,
+                                  ReconciliationReportStore reportStore,
+                                  AdminSecurityManager securityManager,
+                                  StrictContiguousIdService strictContiguousIdService,
+                                  BusinessIdSampleReconciler businessIdSampleReconciler,
+                                  AdminApprovalService approvalService,
+                                  AdminAuditRecorder auditRecorder) {
         if (service == null) {
             throw new IllegalArgumentException("service must not be null");
         }
@@ -222,14 +267,228 @@ public final class AegisIdAdminController {
         if (auditRecorder == null) {
             throw new IllegalArgumentException("auditRecorder must not be null");
         }
+        if (approvalService == null) {
+            throw new IllegalArgumentException("approvalService must not be null");
+        }
         this.service = service;
         this.reconciler = reconciler;
         this.reportStore = reportStore;
         this.securityManager = securityManager;
         this.auditRecorder = auditRecorder;
         this.auditExporter = new AdminAuditExporter(auditRecorder);
+        this.approvalService = approvalService;
         this.strictContiguousIdService = strictContiguousIdService;
         this.businessIdSampleReconciler = businessIdSampleReconciler;
+    }
+
+    /**
+     * 创建内置审批申请。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>认证并检查 APPROVAL_REQUEST；</li>
+     *   <li>校验操作类型、场景和槽；</li>
+     *   <li>读取目标权威状态或记录目标契约快照；</li>
+     *   <li>写入 PENDING 审批单并记录管理审计。</li>
+     * </ol>
+     */
+    @PostMapping("/approvals")
+    public AdminOperationResponse<AdminApprovalRecord> createApproval(
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody CreateApprovalRequest request) {
+        final AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.APPROVAL_REQUEST, request.getSceneId(),
+                request.getSlotId(), request);
+        request.validate();
+        final String targetSnapshot = buildTargetSnapshot(request);
+        return execute("APPROVAL_SUBMIT", request.getSceneId(),
+                request.getSlotId(), request, principal,
+                new AdminAction<AdminApprovalRecord>() {
+                    @Override
+                    public AdminApprovalRecord run() {
+                        return approvalService.submit(request, principal,
+                                targetSnapshot, System.currentTimeMillis());
+                    }
+                });
+    }
+
+    /**
+     * 审批通过。
+     *
+     * <p>审批人来自服务端认证主体，且不能与发起人相同。审批通过只表示
+     * 允许发起人执行一次对应高危操作，不改变任何发号权威状态。</p>
+     */
+    @PostMapping("/approvals/{approvalId}/approve")
+    public AdminOperationResponse<AdminApprovalRecord> approve(
+            @PathVariable String approvalId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody ApprovalDecisionRequest request) {
+        final AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.APPROVAL_DECIDE, null, null, request);
+        request.validate();
+        AdminApprovalRecord target = approvalService.get(approvalId);
+        return execute("APPROVAL_APPROVE", target.getSceneId(),
+                target.getSlotId(), request, principal,
+                new AdminAction<AdminApprovalRecord>() {
+                    @Override
+                    public AdminApprovalRecord run() {
+                        return approvalService.approve(approvalId, principal,
+                                request.getDecisionReason(),
+                                System.currentTimeMillis());
+                    }
+                });
+    }
+
+    /**
+     * 审批拒绝。
+     *
+     * <p>拒绝是终态。同一审批单不能重新变为 PENDING；如需继续执行，
+     * 发起人必须基于最新权威状态重新提交申请。</p>
+     */
+    @PostMapping("/approvals/{approvalId}/reject")
+    public AdminOperationResponse<AdminApprovalRecord> reject(
+            @PathVariable String approvalId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody ApprovalDecisionRequest request) {
+        final AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.APPROVAL_DECIDE, null, null, request);
+        request.validate();
+        AdminApprovalRecord target = approvalService.get(approvalId);
+        return execute("APPROVAL_REJECT", target.getSceneId(),
+                target.getSlotId(), request, principal,
+                new AdminAction<AdminApprovalRecord>() {
+                    @Override
+                    public AdminApprovalRecord run() {
+                        return approvalService.reject(approvalId, principal,
+                                request.getDecisionReason(),
+                                System.currentTimeMillis());
+                    }
+                });
+    }
+
+    /**
+     * 发起人撤销 PENDING 审批单。
+     *
+     * <p>已审批、已拒绝或已消费的审批单是不可回退的历史证据，不能撤销。
+     * 该限制保证审计链不会出现状态回退。</p>
+     */
+    @PostMapping("/approvals/{approvalId}/cancel")
+    public AdminOperationResponse<AdminApprovalRecord> cancelApproval(
+            @PathVariable String approvalId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody ApprovalCancelRequest request) {
+        final AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.APPROVAL_REQUEST, null, null, request);
+        request.validate();
+        AdminApprovalRecord target = approvalService.get(approvalId);
+        return execute("APPROVAL_CANCEL", target.getSceneId(),
+                target.getSlotId(), request, principal,
+                new AdminAction<AdminApprovalRecord>() {
+                    @Override
+                    public AdminApprovalRecord run() {
+                        return approvalService.cancel(approvalId, principal,
+                                request.getCancelReason(),
+                                System.currentTimeMillis());
+                    }
+                });
+    }
+
+    /** 查询单张审批单。不存在时返回 400 语义的 INVALID_ARGUMENT。 */
+    @GetMapping("/approvals/{approvalId}")
+    public AdminApprovalRecord getApproval(
+            @PathVariable String approvalId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        requireAccess(token, AdminPermission.APPROVAL_READ);
+        return approvalService.get(approvalId);
+    }
+
+    /**
+     * 查询审批列表。
+     *
+     * <p>支持 scene、slot、operationType、status 和 requester 过滤，按创建
+     * 时间倒序返回。列表仅用于审批待办和审计展示，不推导权威发号状态。</p>
+     */
+    @GetMapping("/approvals")
+    public List<AdminApprovalRecord> listApprovals(
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam(required = false) String sceneId,
+            @RequestParam(required = false) Integer slotId,
+            @RequestParam(required = false) String operationType,
+            @RequestParam(required = false) AdminApprovalStatus status,
+            @RequestParam(required = false) String requesterId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        requireAccess(token, AdminPermission.APPROVAL_READ);
+        if (limit <= 0 || limit > 1000) {
+            throw new IllegalArgumentException("limit must be between 1 and 1000");
+        }
+        if (slotId != null && (slotId < 0 || slotId > 255)) {
+            throw new IllegalArgumentException("slotId must be between 0 and 255");
+        }
+        return approvalService.list(new AdminApprovalQuery(limit, sceneId,
+                slotId, operationType, status, requesterId));
+    }
+
+    /**
+     * 生成审批目标快照。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>若申请显式提供快照，优先保留该证据；</li>
+     *   <li>CREATE_SCENE 尚无权威状态，记录目标场景 ID 和“契约需与执行请求一致”；</li>
+     *   <li>其他操作从 DB 权威层读取 scene / slot 当前状态；</li>
+     *   <li>快照只作决策证据，执行时仍以实时权威状态和 CAS 为准。</li>
+     * </ol>
+     */
+    private String buildTargetSnapshot(CreateApprovalRequest request) {
+        if (request.getTargetSnapshot() != null
+                && !request.getTargetSnapshot().trim().isEmpty()) {
+            return request.getTargetSnapshot().trim();
+        }
+        if ("CREATE_SCENE".equals(request.getOperationType())) {
+            return "target contract: sceneId=" + request.getSceneId()
+                    + "; execute request must use the frozen mode/layout contract";
+        }
+        Scene scene = requireFound(service.getScene(request.getSceneId()),
+                "scene", request.getSceneId());
+        StringBuilder snapshot = new StringBuilder();
+        snapshot.append("sceneId=").append(scene.getSceneId())
+                .append(",mode=").append(scene.getMode())
+                .append(",layout=").append(scene.getLayout())
+                .append(",status=").append(scene.getStatus())
+                .append(",ownerApp=").append(scene.getOwnerApp());
+        if (request.getSlotId() != null) {
+            SlotState slot = requireFound(
+                    service.getSlotState(request.getSceneId(), request.getSlotId()),
+                    "slot", request.getSceneId() + "/" + request.getSlotId());
+            snapshot.append(";slotId=").append(slot.getSlotId())
+                    .append(",epoch=").append(slot.getEpoch())
+                    .append(",routeVersion=").append(slot.getRouteVersion())
+                    .append(",runtimeState=").append(slot.getRuntimeState())
+                    .append(",currentSeq=").append(slot.getCurrentSeq())
+                    .append(",authorizedEnd=").append(slot.getAuthorizedEnd())
+                    .append(",owner=").append(slot.getOwner())
+                    .append(",version=").append(slot.getVersion());
+        }
+        return snapshot.toString();
+    }
+
+    /**
+     * 高危动作执行前一次性消费审批单。
+     *
+     * <p>该校验在 SUBMITTED 审计之后、底层权威动作之前执行：</p>
+     * <ol>
+     *   <li>校验当前执行人就是审批发起人；</li>
+     *   <li>校验操作类型、sceneId 和 slotId 完全匹配；</li>
+     *   <li>要求审批状态是 APPROVED；</li>
+     *   <li>CAS 推进 APPROVED -> CONSUMED，防止并发复用；</li>
+     *   <li>只有消费成功才继续执行底层动作。</li>
+     * </ol>
+     */
+    private void consumeApproval(String approvalId, String operationType,
+                                 String sceneId, Integer slotId,
+                                 AdminPrincipal principal) {
+        approvalService.consume(approvalId, operationType, sceneId, slotId,
+                principal, System.currentTimeMillis());
     }
 
     /**
@@ -339,6 +598,9 @@ public final class AegisIdAdminController {
                 new AdminAction<Scene>() {
                     @Override
                     public Scene run() {
+                        // 场景契约创建后不可修改，执行前先一次性消费审批单。
+                        consumeApproval(request.getApprovalId(), "CREATE_SCENE",
+                                request.getSceneId(), null, principal);
                         return service.createScene(request.getSceneId(),
                                 request.getMode(), request.getLayout(),
                                 request.getInitialLocalSeq(), request.getOwnerApp());
@@ -420,6 +682,9 @@ public final class AegisIdAdminController {
                 new AdminAction<SlotState>() {
                     @Override
                     public SlotState run() {
+                        // 恢复 NORMAL 前先消费审批，防止误恢复重复窗口。
+                        consumeApproval(request.getApprovalId(), "RESUME_SLOT",
+                                sceneId, slotId, principal);
                         service.resumeSlot(sceneId, slotId);
                         return service.getSlotState(sceneId, slotId);
                     }
@@ -451,6 +716,9 @@ public final class AegisIdAdminController {
                 new AdminAction<SlotState>() {
                     @Override
                     public SlotState run() {
+                        // epoch 提升是不可逆高危动作，审批单只能消费一次。
+                        consumeApproval(request.getApprovalId(),
+                                "PROMOTE_DB_ONLY", sceneId, slotId, principal);
                         return service.promoteEpochToDbOnly(sceneId, slotId,
                                 request.getExpectedEpoch(),
                                 request.getSafeAuthorizedEnd(),
@@ -476,6 +744,9 @@ public final class AegisIdAdminController {
                 new AdminAction<Scene>() {
                     @Override
                     public Scene run() {
+                        // 关闭场景是终态，执行前消费审批并保留决策证据。
+                        consumeApproval(request.getApprovalId(), "CLOSE_SCENE",
+                                sceneId, null, principal);
                         service.closeScene(sceneId);
                         return service.getScene(sceneId);
                     }

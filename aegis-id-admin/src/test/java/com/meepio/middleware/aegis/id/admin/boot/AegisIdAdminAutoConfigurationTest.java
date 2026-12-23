@@ -9,6 +9,10 @@ import com.meepio.middleware.aegis.id.admin.web.AdminAuthenticationException;
 import com.meepio.middleware.aegis.id.admin.web.AdminAuthorizationException;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.MyBatisAdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
+import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalStore;
+import com.meepio.middleware.aegis.id.admin.approval.InMemoryAdminApprovalStore;
+import com.meepio.middleware.aegis.id.admin.approval.MyBatisAdminApprovalStore;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -102,6 +106,9 @@ public class AegisIdAdminAutoConfigurationTest {
         assertNotNull(controller);
         assertTrue(context.getBean(ReconciliationReportStore.class)
                 instanceof InMemoryReconciliationReportStore);
+        assertTrue(context.getBean(AdminApprovalStore.class)
+                instanceof InMemoryAdminApprovalStore);
+        assertNotNull(context.getBean(AdminApprovalService.class));
     }
 
     /**
@@ -211,6 +218,27 @@ public class AegisIdAdminAutoConfigurationTest {
         AdminAuditRecorder recorder = context.getBean(AdminAuditRecorder.class);
 
         assertTrue(recorder instanceof MyBatisAdminAuditRecorder);
+    }
+
+    /**
+     * 宿主提供 MyBatis 基础设施时，审批证据也必须选择持久化实现。
+     *
+     * <p>审批单不仅是操作凭证，也是双人复核的事后证据。若自动装配退回
+     * 内存实现，服务重启后审批状态会丢失，已经消费的证据无法解释。
+     * 该测试用于防止这种静默降级。</p>
+     */
+    @Test
+    public void shouldUseMyBatisApprovalStoreWhenInfrastructureExists()
+            throws Exception {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, MyBatisConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        AdminApprovalStore store = context.getBean(AdminApprovalStore.class);
+
+        assertTrue(store instanceof MyBatisAdminApprovalStore);
     }
 
     private ConfigurableApplicationContext run(String... properties) {

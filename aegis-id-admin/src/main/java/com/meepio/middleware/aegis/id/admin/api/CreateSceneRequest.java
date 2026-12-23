@@ -30,6 +30,15 @@ public final class CreateSceneRequest extends AdminOperationRequest {
     /** 必须显式传 true，防止误点击创建正式场景。 */
     private boolean confirmed;
 
+    /**
+     * 内置审批单 ID。
+     *
+     * <p>场景模式与布局创建后永久冻结，因此创建正式场景也必须绑定审批。
+     * 该审批单必须为 CREATE_SCENE、目标 scene 一致，且由当前认证主体申请、
+     * 其他主体审批通过后一次性消费。</p>
+     */
+    private String approvalId;
+
     public void validate() {
         requireReason();
         if (isBlank(sceneId)) {
@@ -47,6 +56,10 @@ public final class CreateSceneRequest extends AdminOperationRequest {
         if (!confirmed) {
             throw new IllegalArgumentException(
                     "confirmed must be true before creating a scene");
+        }
+        if (isBlank(approvalId)) {
+            throw new IllegalArgumentException(
+                    "approvalId must not be blank before creating a scene");
         }
     }
 
@@ -96,5 +109,13 @@ public final class CreateSceneRequest extends AdminOperationRequest {
 
     public void setConfirmed(boolean confirmed) {
         this.confirmed = confirmed;
+    }
+
+    public String getApprovalId() {
+        return approvalId;
+    }
+
+    public void setApprovalId(String approvalId) {
+        this.approvalId = approvalId;
     }
 }

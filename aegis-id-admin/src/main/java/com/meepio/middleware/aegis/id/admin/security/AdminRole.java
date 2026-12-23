@@ -26,7 +26,8 @@ public enum AdminRole {
             AdminPermission.ALLOCATION_READ,
             AdminPermission.RECONCILIATION_READ,
             AdminPermission.RECONCILIATION_EXECUTE,
-            AdminPermission.AUDIT_READ)),
+            AdminPermission.AUDIT_READ,
+            AdminPermission.APPROVAL_READ)),
 
     /** 值班角色：只读能力之外可以执行冻结和手动对账。 */
     ONCALL(EnumSet.of(
@@ -38,7 +39,9 @@ public enum AdminRole {
             AdminPermission.RECONCILIATION_READ,
             AdminPermission.RECONCILIATION_EXECUTE,
             AdminPermission.AUDIT_READ,
-            AdminPermission.SLOT_FREEZE)),
+            AdminPermission.SLOT_FREEZE,
+            AdminPermission.APPROVAL_READ,
+            AdminPermission.APPROVAL_REQUEST)),
 
     /** 平台运营角色：可执行场景写操作和槽恢复。 */
     OPERATOR(EnumSet.of(
@@ -52,7 +55,10 @@ public enum AdminRole {
             AdminPermission.RECONCILIATION_EXECUTE,
             AdminPermission.AUDIT_READ,
             AdminPermission.SLOT_FREEZE,
-            AdminPermission.SLOT_RESUME)),
+            AdminPermission.SLOT_RESUME,
+            AdminPermission.APPROVAL_READ,
+            AdminPermission.APPROVAL_REQUEST,
+            AdminPermission.APPROVAL_DECIDE)),
 
     /** 平台管理员：当前已实现控制面的全部权限。 */
     ADMIN(EnumSet.allOf(AdminPermission.class)),
@@ -71,7 +77,8 @@ public enum AdminRole {
             AdminPermission.ALLOCATION_READ,
             AdminPermission.RECONCILIATION_READ,
             AdminPermission.AUDIT_READ,
-            AdminPermission.AUDIT_EXPORT));
+            AdminPermission.AUDIT_EXPORT,
+            AdminPermission.APPROVAL_READ));
 
     /** 该角色的默认权限集合。构造后不可修改。 */
     private final Set<AdminPermission> permissions;
