@@ -1,0 +1,88 @@
+package com.meepio.middleware.aegis.id.admin.web;
+
+import com.meepio.middleware.aegis.id.admin.api.ErrorResponse;
+import com.meepio.middleware.aegis.id.core.AegisIdException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ControllerAdvice;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
+
+/**
+ * 管理 API 的统一异常映射。
+ *
+ * <p>异常处理原则：</p>
+ * <ul>
+ *   <li>鉴权问题返回 401；</li>
+ *   <li>请求字段错误返回 400；</li>
+ *   <li>资源不存在返回 404；</li>
+ *   <li>状态冲突、CAS 失败、幂等冲突返回 409；</li>
+ *   <li>对账组件缺失返回 503。</li>
+ * </ul>
+ */
+@ControllerAdvice
+public final class AdminApiExceptionHandler {
+
+    @ExceptionHandler(AdminAuthenticationException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    @ResponseBody
+    public ErrorResponse unauthorized(AdminAuthenticationException ex) {
+        return new ErrorResponse("UNAUTHORIZED", ex.getMessage());
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    @ResponseBody
+    public ErrorResponse badRequest(IllegalArgumentException ex) {
+        return new ErrorResponse("INVALID_ARGUMENT", ex.getMessage());
+    }
+
+    @ExceptionHandler(AdminReconciliationUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    @ResponseBody
+    public ErrorResponse unavailable(AdminReconciliationUnavailableException ex) {
+        return new ErrorResponse("RECONCILER_UNAVAILABLE", ex.getMessage());
+    }
+
+    /**
+     * 映射底层 Aegis ID 异常。
+     *
+     * <p>core 目前没有结构化错误码，因此按稳定消息前缀分类。没有匹配到
+     * not found / conflict 语义的异常返回 500，避免把未知基础设施错误伪装成
+     * 可重试的客户端错误。</p>
+     */
+    @ExceptionHandler(AegisIdException.class)
+    @ResponseBody
+    public ResponseEntity<ErrorResponse> aegisError(AegisIdException ex) {
+        String message = ex.getMessage() == null ? "" : ex.getMessage();
+        if (message.contains("not found")) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(new ErrorResponse("NOT_FOUND", message));
+        }
+        if (isConflict(message)) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(new ErrorResponse("CONFLICT", message));
+        }
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(new ErrorResponse("AEGIS_ID_ERROR", message));
+    }
+
+    @ExceptionHandler(Exception.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    @ResponseBody
+    public ErrorResponse unexpected(Exception ex) {
+        return new ErrorResponse("INTERNAL_ERROR", ex.getMessage());
+    }
+
+    private static boolean isConflict(String message) {
+        return message.contains("already exists")
+                || message.contains("conflict")
+                || message.contains("stale epoch")
+                || message.contains("terminal")
+                || message.contains("not frozen")
+                || message.contains("not active")
+                || message.contains("not allocatable")
+                || message.contains("must not go backwards");
+    }
+}

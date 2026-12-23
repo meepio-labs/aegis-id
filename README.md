@@ -1,0 +1,248 @@
+# Aegis ID
+
+Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基线。当前版本目标是先落地可测试的协议骨架，而不是宣称生产完备。
+
+## 方案定位
+
+当前实现的通用模式为 `UNIQUE_TREND`：
+
+- DB 保存场景、槽、授权边界、代次、路由和控制审计，是权威状态。
+- Redis 只在 DB 已授权范围内原子拆小批，可回退，必须受 epoch / route_version 约束。
+- JVM 使用 current/next 双缓冲本地发号。
+- `range_id` 和 `alloc_id` 均由发起方生成；两者都会在请求目标存储前先落本地文件。
+- DB 授权超时后复用原 `range_id`；Redis 领取超时后复用原 `alloc_id`。
+- 重启后恢复未确认意图，但恢复出的旧批次不重新消费。
+- 不确定区间按永久跳号处理；异步 Redis 主从切换检测前存在显式重复窗口，由业务唯一索引兜底。
+
+`STRICT_CONTIGUOUS` 是冻结的产品模式，当前独立串行链路尚未实现，创建时会被拒绝。
+
+## 模块
+
+| 模块 | 说明 |
+| --- | --- |
+| `aegis-id-core` | 纯 Java 8 核心域、ID 编码、内存实现、分层服务和本地 range / alloc 意图文件 |
+| `aegis-id-mybatis` | MyBatis DB 权威实现，附 H2 / MySQL DDL |
+| `aegis-id-redis` | Redis Lua 原子 install / allocate / get，内置 Socket + RESP 最小执行器，并支持自定义客户端适配 |
+| `aegis-id-spring` | 纯 Spring 装配 |
+| `aegis-id-spring-boot-starter` | Spring Boot 2 / 3 / 4 自动装配 |
+| `aegis-id-admin` | 最小管理控制面 HTTP API：状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账和操作审计 |
+| `aegis-id-example` | 内存模式示例应用 |
+
+## 兼容性
+
+| 环境 | 状态 |
+| --- | --- |
+| Java 8 | 编译目标为 `release=8` |
+| Spring Framework 5 / 6 / 7 | 已通过当前测试矩阵 |
+| Spring Boot 2.7.18 | 已通过自动装配测试 |
+| Spring Boot 3.5.16 | 已通过全量测试矩阵 |
+| Spring Boot 4.2.1 | 已通过全量测试矩阵 |
+
+Spring / Boot 相关依赖均为 `provided` 或 `optional`，业务方可以选择自己的 Boot 主版本和 Redis 客户端。
+
+验证 Boot 3 / Boot 4 时可以切换 Maven profile：
+
+```bash
+mvn -Pboot-3 test
+mvn -Pboot-4 test
+```
+
+注意：SDK 自身始终按 Java 8 class 文件输出；Boot 3 / Boot 4 应用进程仍需满足
+对应 Spring Boot 版本的最低 Java 运行时要求。
+
+## 快速开始：MEMORY
+
+```yaml
+aegis:
+  id:
+    backend: MEMORY
+    mode: UNIQUE_TREND
+    layout: V1_SLOT8_SEQ55
+    initial-local-seq: 0
+    owner-app: demo
+```
+
+注入 `AegisIdService` 后：
+
+```java
+AegisIdService service = ...;
+service.createScene("order", IdMode.UNIQUE_TREND,
+        IdLayout.V1_SLOT8_SEQ55, 0L, "demo-app");
+service.createSlot("order", 3, 1L, 1L, "demo-owner");
+service.authorize("order", 3, "range-001", 100000L,
+        "demo-owner", "range-001:demo-owner");
+
+long id = service.nextId("order", 3);
+```
+
+## 快速开始：MYBATIS_REDIS
+
+配置：
+
+```yaml
+aegis:
+  id:
+    backend: MYBATIS_REDIS
+    mode: UNIQUE_TREND
+    layout: V1_SLOT8_SEQ55
+    consumer: demo-app-instance-1
+    alloc-batch-size: 1000
+    intent-directory: /var/lib/demo/aegis-id-intents
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      password: secret
+      database: 0
+      connect-timeout-millis: 2000
+      read-timeout-millis: 2000
+```
+
+该模式需要业务应用提供：
+
+1. `DataSource`、`SqlSessionTemplate`、`PlatformTransactionManager`
+2. `aegis-id-mybatis`、`aegis-id-redis`、`mybatis`、`mybatis-spring`、`spring-jdbc`、`spring-tx`
+
+如果 classpath 上存在 `aegis-id-redis` 且业务没有定义 `RedisScriptExecutor` Bean，
+starter 会按 `aegis.id.redis.*` 创建内置 `SocketRedisScriptExecutor`。它支持单机
+Redis、AUTH、SELECT 和超时配置，但每次执行使用短连接，不支持连接池、Cluster 和
+Sentinel，只适合最小集成和低频验证。
+
+生产环境建议提供自定义 `RedisScriptExecutor` Bean，接入宿主应用已有的 Jedis /
+Lettuce / Redisson 或公司统一 Redis 客户端。
+
+## 管理控制面 API
+
+`aegis-id-admin` 提供最小控制面，默认关闭。业务应用引入该模块并已有
+`AegisIdService` Bean 后，可以显式开启：
+
+```yaml
+aegis:
+  id:
+    admin:
+      enabled: true
+      token: change-me
+      audit-capacity: 500
+```
+
+所有请求必须携带：
+
+```text
+X-Aegis-Admin-Token: change-me
+```
+
+当前提供的能力：
+
+| 类型 | API |
+| --- | --- |
+| 查询 | 场景、槽、range 授权、alloc 观测、审计列表和单条审计 |
+| 场景操作 | 创建场景、创建槽、关闭场景 |
+| 槽操作 | 冻结、恢复、提升 DB_ONLY |
+| 对账 | 单槽只读对账 |
+
+高危操作有显式防护：创建必须确认 SLA；恢复、关闭和 DB_ONLY 提升要求
+`approved` 与精确 `confirmText`；DB_ONLY 提升还必须确认旧入口已隔离，并携带
+`expectedEpoch` 和安全前沿。写操作会记录 `SUBMITTED / SUCCESS / FAILED` 审计。
+
+当前审计默认保存在内存环形缓冲中，只用于演示和最小运维；生产必须替换为 DB
+持久化审计，并接入 SSO、RBAC、审批流和管理后台 UI。
+
+DDL：
+
+- MySQL：`aegis-id-mybatis/src/main/resources/schema-mysql.sql`
+- H2 测试：`aegis-id-mybatis/src/main/resources/schema-h2.sql`
+
+Redis 客户端适配示例：
+
+```java
+@Bean
+public RedisScriptExecutor redisScriptExecutor(RedisClient client) {
+    return new RedisScriptExecutor() {
+        @Override
+        public List<?> eval(String script, List<String> keys, List<String> args) {
+            return client.eval(script, keys, args);
+        }
+    };
+}
+```
+
+自定义 Bean 会覆盖内置 Socket 执行器。具体方法名以 Jedis / Lettuce / Redisson 的实际 API 为准；必须把 `RedisScripts` 常量原样交给 Redis 执行，不能先在 Java 侧改写边界值。
+
+## 启动恢复
+
+`FileAllocationIntentStore` 默认将每个 `alloc_id` 意图保存为独立文件，默认目录为：
+
+```text
+${java.io.tmpdir}/aegis-id-intents/${aegis.id.consumer}
+```
+
+生产环境应通过 `aegis.id.intent-directory` 指定到实例本地持久盘。
+
+Spring / Boot 装配 `LayeredAegisIdService` 后会自动调用：
+
+```java
+service.recoverPendingAllocations();
+```
+
+恢复规则：
+
+- 只处理 `REQUESTED` / `UNCERTAIN`；
+- 先按原 `alloc_id` 查询 Redis，未命中才用同一 `alloc_id` 重试；
+- 恢复结果写入 DB 观测表；
+- 恢复出的旧批次不重新进入 JVM 缓冲，接受永久跳号；
+- 恢复失败会使 Bean 创建失败，避免带着不可解释状态继续发号。
+
+## Redis Lua 边界处理
+
+V1 序列宽度为 55 bit，超过 JavaScript / Lua number 的 `2^53` 安全范围。`RedisScripts` 中：
+
+- sequence、epoch、route_version 全程按十进制字符串保存和比较；
+- cursor 推进使用十进制字符串加法；
+- 只有 slotId 这类小整数使用 `tonumber`；
+- Java 侧返回值用 `Long.parseLong` 解析。
+
+不要在适配器中把边界转换为 `double` 或 JavaScript number。跨语言 API 返回 64 位 ID 时，超过 `2^53` 应使用字符串。
+
+## 构建
+
+```bash
+mvn test
+```
+
+当前离线环境可用：
+
+```bash
+mvn -o test
+```
+
+最近一次全量验证结果：
+
+- core：26 个测试（含对账器与任务异常隔离）
+- mybatis：11 个 H2 集成测试
+- redis：6 个测试，包含 Socket + RESP 协议测试
+- spring-boot-starter：3 个自动装配测试
+- admin：13 个管理控制面测试
+- example：编译通过
+
+## 文档
+
+- [技术方案](docs/00-technical-design.md)
+- [模式与 ID 契约](docs/01-mode-and-id-contract.md)
+- [状态机与故障 Runbook](docs/02-state-machine-and-failure-runbook.md)
+- [核心表定义](docs/03-core-tables.md)
+- [管理后台产品设计](docs/04-admin-console-product-design.md)
+- [实现状态](docs/05-implementation-status.md)
+- [服务形态与注册中心适配设计](docs/06-service-form-and-registry-adaptation.md)
+
+## 当前边界
+
+本版本尚未提供：
+
+- Jedis / Lettuce / Redisson 官方适配器（当前有内置 Socket 最小适配器，但不支持连接池、Cluster、Sentinel）
+- 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
+- 定时对账自动装配、管理后台 UI 和监控指标上报
+- 管理后台 SSO / RBAC / 审批流和持久化审计
+- `STRICT_CONTIGUOUS` 独立串行链路
+- 完整故障注入演练
+- `REMOTE` 独立服务形态和注册中心适配
+
+不要将当前版本直接作为生产唯一性承诺上线。上线前必须先完成实现状态文档中的故障演练和真实 Redis / Cluster 验证。

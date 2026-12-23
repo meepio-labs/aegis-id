@@ -1,0 +1,280 @@
+# Aegis ID 实现状态
+
+本文用于区分“已实现并通过测试”的能力与“设计已冻结但尚未实现”的能力。当前版本是工程基线，不是生产完备版本。
+
+## 已实现
+
+### 核心协议
+
+- `V1_SLOT8_SEQ55` ID 布局：
+  - 1 bit 符号位固定 0
+  - 8 bit slotId，范围 0～255
+  - 55 bit localSeq
+  - `id = (slotId << 55) | localSeq`
+- `UNIQUE_TREND` 场景、槽、授权、安装、小批领取和本地消费。
+- `STRICT_CONTIGUOUS` 显式拒绝创建，等待独立串行链路。
+- `range_id` 由调用方传入并在 DB 中唯一；同一授权重放返回原结果。
+- `LayeredAegisIdService` 可接入 range 意图存储：请求 DB 前先保存 `REQUESTED`，
+  成功后保存 `GRANTED`，响应异常时保存 `UNCERTAIN`。
+- 同一 `range_id` 重试时，scene、slot、size、owner 和 request fingerprint
+  必须完全一致；DB 幂等校验也会拒绝 size 变化。
+- `alloc_id` 由 JVM 生成，请求 Redis 前写入本地意图文件。
+- allocate 超时后复用同一个 `alloc_id`。
+- 重启后扫描 `REQUESTED / UNCERTAIN` 意图，按原 `alloc_id` 查询或重试。
+- 恢复出的旧批次只做观测和审计，不重新进入本地缓冲，按永久跳号处理。
+
+### DB 权威
+
+- MyBatis 事务实现 `AegisIdAuthority`。
+- 提供 MySQL / H2 DDL。
+- 场景、槽状态、range 授权、路由历史、控制操作、alloc 观测表。
+- `id_range_grant` 具备 `(scene_id, slot_id, epoch, start)` 防重叠唯一约束。
+- `range_id` 主键幂等。
+- 冻结 / 恢复槽状态，并写控制操作审计。
+- `promoteEpochToDbOnly` 控制面原语：
+  - 只允许从 `FROZEN / SUSPECT` 发起；
+  - 以 `expectedEpoch` 做 CAS，拒绝旧请求；
+  - 校验 `safeAuthorizedEnd` 不回退、不越过序列容量；
+  - 同事务提升 `epoch` 与 `routeVersion`；
+  - 关闭旧路由并写入 CLOSED 的 DB_ONLY 路由版本；
+  - 批量废弃旧代次未终态授权，未消费尾部永久跳号；
+  - 写入操作者、期望代次、实际代次和故障原因。
+- epoch 提升后，旧代 `range_id` 重放会返回 stale epoch，不能重新进入可安装状态。
+
+### Redis 拆段
+
+- `RedisScriptExecutor` SPI，隔离具体 Redis 客户端。
+- 内置 `SocketRedisScriptExecutor`：
+  - 基于 Java Socket + RESP2，无第三方 Redis 客户端依赖；
+  - 支持 host、port、AUTH、SELECT、连接超时和读超时；
+  - 每次执行建立短连接，避免多线程共享 Socket 的半包和乱序问题；
+  - 已覆盖 EVAL 请求编码、RESP Array 解析和错误响应包装；
+  - 不支持连接池、Redis Cluster 和 Sentinel，定位是最小集成适配器。
+- Lua 原子实现：
+  - install 首次安装与耗尽替换
+  - allocate 幂等领取
+  - get allocation 查询
+- sequence、epoch、route_version 使用十进制字符串比较和加法，避免 Lua number 超过 `2^53` 丢精度。
+- Redis Key 使用槽级 hash tag，保证 state 和 alloc Key 落在同一个 Cluster slot。
+
+### JVM 本地服务
+
+- `LayeredAegisIdService` 组合 DB authority、Redis allocator 和本地双缓冲。
+- current / next 双缓冲。
+- 当前段消耗过半时预取下一段。
+- 同槽 pending allocation 只允许一个，重试复用原 `alloc_id`。
+
+### 对账与告警
+
+- `SegmentState` 槽级 Redis 快照模型，包含身份、epoch、routeVersion、
+  rangeId、授权边界和拆段 cursor。
+- `AtomicSegmentStore` / `SegmentAllocator` 提供 `getState` 只读快照接口。
+- Redis Lua 提供 `GET_STATE` 只读脚本，内存和 Redis 实现均可读取当前安装状态。
+- `SegmentReconciler` 只读对账器：
+  - 校验 DB 授权不越过 `authorized_end`；
+  - 检查活动 range 是否重叠；
+  - 比较 Redis 身份、epoch、routeVersion、range 边界和 cursor；
+  - NORMAL / FROZEN / SUSPECT 下发现 Redis epoch 回退输出 CRITICAL；
+  - DB_ONLY 下旧 Redis state 的 epoch / routeVersion 回退降级为 WARN；
+  - 逐个核对 OBSERVED / UNCERTAIN 的 `alloc_id`；
+  - OBSERVED 丢失输出 CRITICAL，UNCERTAIN 丢失输出 WARN；
+  - 不修改任何 DB / Redis / JVM 状态，恢复动作必须由控制面显式执行。
+- `ReconciliationReport` 输出结构化 code / severity / expected / observed，
+  `INFO` 不影响健康判定。
+- `ReconciliationAlertListener` 告警 SPI，内置日志实现，可桥接内部告警系统。
+- `ReconciliationJob` 支持多个 scene + slot 目标，并捕获 DB / Redis 读取异常，
+  避免 ScheduledExecutorService 周期任务被静默取消。
+- `ScheduledReconciliationService` 提供幂等 start / stop 和固定延迟调度，
+  不拥有线程池生命周期。
+
+### Spring / Boot
+
+- 纯 Spring 装配支持 `MEMORY` / `MYBATIS_REDIS`。
+- Boot starter 支持 `MEMORY` / `MYBATIS_REDIS`。
+- 同时提供 Boot 2 的 `spring.factories` 和 Boot 3 / 4 的 `AutoConfiguration.imports`。
+- 父 POM 内置 `boot-3` / `boot-4` Maven profile，分别固化：
+  - Boot 3.5.16 + Spring Framework 6.2.19 + mybatis-spring 3.0.6
+  - Boot 4.2.1 + Spring Framework 7.1.1 + mybatis-spring 4.1.0
+- `MYBATIS_REDIS` 自动创建：
+  - `MyBatisAegisIdAuthority`
+  - `DefaultSegmentAllocator(new RedisSegmentStore(...))`
+  - `FileAllocationIntentStore`
+  - `FileRangeAuthorizationIntentStore`
+  - 未提供自定义 `RedisScriptExecutor` 时，创建内置 Socket 执行器
+  - `LayeredAegisIdService`
+- 用户自定义 Bean 可覆盖默认实现。
+- Boot 自动装配测试会真实绑定 `aegis.id.backend=MYBATIS_REDIS`，并验证默认 Socket
+  执行器与自定义执行器的覆盖关系。
+
+### 管理控制面 API
+
+`aegis-id-admin` 已实现最小控制面 HTTP API：
+
+- Boot 2 的 `spring.factories` 与 Boot 3 / 4 的 `AutoConfiguration.imports` 双注册。
+- 默认关闭；`aegis.id.admin.enabled=true` 时要求配置非空 token。
+- 使用常量时间比较校验 `X-Aegis-Admin-Token`。
+- 查询场景、槽、range 授权、alloc 观测和操作审计。
+- 创建场景、创建槽、关闭场景。
+- 冻结槽、恢复槽和提升 DB_ONLY。
+- 单槽只读对账；未装配 `SegmentReconciler` 时返回 503，不伪造健康报告。
+- 查询接口把底层 null 结果映射为 404。
+- 所有写操作记录 `SUBMITTED → SUCCESS / FAILED` 内存审计。
+- 创建场景要求 `confirmed=true`。
+- 恢复槽要求 `approved=true` 和 `RESUME_SLOT`。
+- 关闭场景要求 `approved=true` 和 `CLOSE_SCENE`。
+- DB_ONLY 提升要求 `entryIsolated=true`、`approved=true`、
+  `PROMOTE_DB_ONLY`、`expectedEpoch` 和 `safeAuthorizedEnd`。
+- 管理后台测试覆盖鉴权、确认协议、审计、404、409 和对账行为。
+
+### 服务形态
+
+当前只实现 `LOCAL` SDK 内嵌模式：
+
+- 业务应用引入 starter 后在本地双缓冲发号；
+- 多个业务应用实例可以并发使用同一 scene / slot；
+- SDK 不感知业务应用所接入的注册中心；
+- 注册中心可用性不影响本地已缓冲号段继续发号。
+
+`REMOTE` 独立服务和注册中心适配是设计预留，尚未实现。详细边界见
+[服务形态与注册中心适配设计](./06-service-form-and-registry-adaptation.md)。
+
+## 已验证
+
+最近一次全量测试：
+
+| 模块 | 结果 |
+| --- | --- |
+| core | 26 个测试通过 |
+| mybatis | 11 个 H2 集成测试通过 |
+| redis | 6 个测试通过（含 Socket + RESP 协议测试） |
+| spring | 编译通过 |
+| spring-boot-starter | 3 个自动装配测试通过 |
+| admin | 13 个测试通过 |
+| example | 编译通过 |
+
+Boot 依赖矩阵验证结果：
+
+| Matrix | 结果 |
+| --- | --- |
+| Spring Boot 2.7.18 + Spring Framework 5.3.31 + mybatis-spring 2.1.2 | 通过 |
+| Spring Boot 3.5.16 + Spring Framework 6.2.19 + mybatis-spring 3.0.6 | 通过 |
+| Spring Boot 4.2.1 + Spring Framework 7.1.1 + mybatis-spring 4.1.0 | 通过 |
+
+矩阵命令：
+
+```bash
+mvn test
+mvn -Pboot-3 test
+mvn -Pboot-4 test
+```
+
+测试环境限制：
+
+- 本机无法访问 Maven Central；Boot 3 / Boot 4 依赖通过 Aliyun 公共仓库验证。
+- Lua 拆段测试通过 `InMemoryRedisScriptExecutor` 模拟；Socket 适配器通过本地
+  TCP 模拟 Redis 验证 RESP 编码和解析，尚未连接真实 Redis。
+- SDK class 文件仍为 Java 8；Boot 3 / Boot 4 应用进程需满足对应 Boot 版本的
+  Java 运行时要求。
+
+## 未实现
+
+### Redis 客户端适配
+
+内置 Socket 适配器已实现，可覆盖最小单机 Redis 集成；尚未提供 Jedis / Lettuce /
+Redisson 官方适配器。生产高性能或 Cluster 场景业务方需自行实现：
+
+```java
+public interface RedisScriptExecutor {
+    List<?> eval(String script, List<String> keys, List<String> args);
+}
+```
+
+自定义适配器必须：
+
+- 原样执行 `RedisScripts` 常量；
+- 保持 keys 顺序；
+- 不将 64 位边界转换为 double；
+- 对脚本执行异常统一包装为 `AegisIdException` 或等价错误。
+
+### epoch 与 DB_ONLY 完整编排
+
+DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受控提升入口，
+但尚未实现完整控制面编排：
+
+- 冻结 → 隔离旧入口 → 收集前沿 → 提升代次的向导式流程；
+- 统一代理 / 路由开关层面的旧连接物理隔离；
+- 从 DB_ONLY 恢复到 NORMAL 的受控流程；
+- 旧 owner 在网络层的批量拒绝与下线确认。
+
+注意：`promoteEpochToDbOnly` 只推进 DB 权威状态和路由审计记录。它不能
+证明旧 Redis 主、旧代理连接或旧 JVM 实例已经停止；调用前必须先完成入口隔离。
+
+### 对账与观测
+
+核心只读对账器、结构化报告、告警监听器和可调度 Job 已实现。尚未实现：
+
+- Boot starter 中的定时对账自动装配；
+- 管理后台的对账报告页面；
+- 业务落库 ID 抽样对账；
+- Prometheus / 内部监控指标；
+- 重复、跳号、停滞和恢复延迟报表；
+- 自动把 CRITICAL 转换成冻结动作的审批流。
+
+### 管理后台 UI 与生产级权限
+
+最小管理控制面 HTTP API 已实现，但产品级管理后台尚未实现。还缺：
+
+- Web UI；
+- SSO / RBAC / 审批流；
+- 审计持久化和导出；
+- 场景列表接口（当前 `AegisIdAuthority` 尚无 list-all-scenes 查询）；
+- 批量巡检、容量报表和告警工作台；
+- 高危操作的二次审批和分权执行。
+
+### 严格连号
+
+`STRICT_CONTIGUOUS` 当前仅保留枚举与契约，不会创建成功。独立串行链路、业务事务绑定和未决编号管理尚未实现。
+
+### 服务形态与注册中心适配
+
+`LOCAL` SDK 内嵌模式已实现；以下能力仍是设计预留：
+
+- `REMOTE` 独立 `aegis-id-server`；
+- 中性 `aegis-id-registry-api` SPI；
+- 自研注册中心适配模块；
+- REST / gRPC 数据面 API；
+- 注册中心断连、实例摘除和服务优雅下线的完整演练。
+
+预留原则：
+
+- 注册中心只影响服务发现，不影响 ID 唯一性；
+- `epoch`、`route_version`、owner 和授权边界仍以 DB 为权威；
+- 适配代码不得进入 `aegis-id-core`、`aegis-id-mybatis`、`aegis-id-redis`；
+- `LOCAL` 模式不得因注册中心故障停止消费 JVM 已缓冲号段。
+
+### 故障注入
+
+尚未完整演练：
+
+- DB 提交但响应丢失；
+- Redis 写成功但响应丢失；
+- Redis 主从切换与状态回退；
+- 旧主复活；
+- 全量实例同时补段；
+- 容器强杀；
+- 槽迁移中途宕机；
+- sequence 接近上限；
+- 严格连号链路不可用。
+
+## 上线前必须完成
+
+1. 提供并压测真实 Redis 客户端适配器。
+2. 用真实 Redis 验证 Lua 脚本和 Cluster hash tag。
+3. 完成入口隔离编排和从 DB_ONLY 恢复 NORMAL 的受控流程。
+4. 实现定时对账自动装配、管理后台 UI 和监控指标上报。
+5. 完成上述故障注入演练。
+6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
+7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。
+8. 管理后台完成 SSO / RBAC、审批流、持久化审计和场景列表能力。
+
+在这些项完成前，当前版本的定位是协议验证和集成开发基线。

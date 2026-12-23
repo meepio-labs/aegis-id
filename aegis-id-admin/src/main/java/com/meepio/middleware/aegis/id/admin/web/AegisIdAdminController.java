@@ -1,0 +1,401 @@
+package com.meepio.middleware.aegis.id.admin.web;
+
+import com.meepio.middleware.aegis.id.admin.api.AdminOperationRequest;
+import com.meepio.middleware.aegis.id.admin.api.AdminOperationResponse;
+import com.meepio.middleware.aegis.id.admin.api.CloseSceneRequest;
+import com.meepio.middleware.aegis.id.admin.api.CreateSceneRequest;
+import com.meepio.middleware.aegis.id.admin.api.CreateSlotRequest;
+import com.meepio.middleware.aegis.id.admin.api.FreezeSlotRequest;
+import com.meepio.middleware.aegis.id.admin.api.PromoteDbOnlyRequest;
+import com.meepio.middleware.aegis.id.admin.api.ReconcileRequest;
+import com.meepio.middleware.aegis.id.admin.api.ResumeSlotRequest;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
+import com.meepio.middleware.aegis.id.admin.boot.AdminTokenVerifier;
+import com.meepio.middleware.aegis.id.core.AegisIdService;
+import com.meepio.middleware.aegis.id.core.AegisIdException;
+import com.meepio.middleware.aegis.id.core.model.AllocObservation;
+import com.meepio.middleware.aegis.id.core.model.RangeGrant;
+import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SlotState;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReport;
+import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Aegis ID 最小管理控制面 API。
+ *
+ * <p>该控制面只暴露已经实现且语义明确的动作。所有写操作都会：
+ * 先校验 Token 和请求字段，再写入 SUBMITTED 审计，然后调用
+ * {@link AegisIdService}，最后写入 SUCCESS / FAILED 审计。</p>
+ *
+ * <p>安全说明：当前使用 {@code X-Aegis-Admin-Token} 作为最小鉴权，兼容
+ * Spring MVC 5/6/7。生产环境应把该 API 放到内网管理域，并接入统一
+ * SSO、RBAC 和审批系统。</p>
+ */
+@RestController
+@RequestMapping("/api")
+public final class AegisIdAdminController {
+
+    /** 管理鉴权请求头。 */
+    public static final String TOKEN_HEADER = "X-Aegis-Admin-Token";
+
+    /** 发号服务：控制面动作和查询的统一入口。 */
+    private final AegisIdService service;
+
+    /**
+     * 只读对账器。
+     *
+     * <p>可为 null：MEMORY 后端没有 Redis allocator，无法对账。此时调用
+     * 对账端点返回 503，而不是伪造一份 healthy 报告。</p>
+     */
+    private final SegmentReconciler reconciler;
+
+    /** Token 校验器。 */
+    private final AdminTokenVerifier tokenVerifier;
+
+    /** 控制操作审计。 */
+    private final AdminAuditRecorder auditRecorder;
+
+    public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
+                                  AdminTokenVerifier tokenVerifier,
+                                  AdminAuditRecorder auditRecorder) {
+        if (service == null) {
+            throw new IllegalArgumentException("service must not be null");
+        }
+        if (tokenVerifier == null) {
+            throw new IllegalArgumentException("tokenVerifier must not be null");
+        }
+        if (auditRecorder == null) {
+            throw new IllegalArgumentException("auditRecorder must not be null");
+        }
+        this.service = service;
+        this.reconciler = reconciler;
+        this.tokenVerifier = tokenVerifier;
+        this.auditRecorder = auditRecorder;
+    }
+
+    /**
+     * 查询场景契约。
+     *
+     * <p>返回 mode、layout、initialLocalSeq、ownerApp 和状态。契约字段创建后
+     * 不可修改，任何“换模式”的需求都应新建场景。</p>
+     */
+    @GetMapping("/scenes/{sceneId}")
+    public Scene getScene(@PathVariable String sceneId,
+                          @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        return requireFound(service.getScene(sceneId), "scene", sceneId);
+    }
+
+    /** 查询场景下所有 DB 授权，按底层权威层返回顺序输出。 */
+    @GetMapping("/scenes/{sceneId}/ranges")
+    public List<RangeGrant> listRanges(@PathVariable String sceneId,
+                                       @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        return service.listRangeGrants(sceneId);
+    }
+
+    /** 查询场景下所有 alloc 观测。观测值只用于对账，不用于回收号码。 */
+    @GetMapping("/scenes/{sceneId}/allocations")
+    public List<AllocObservation> listAllocations(@PathVariable String sceneId,
+                                                  @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        return service.listAllocObservations(sceneId);
+    }
+
+    /**
+     * 创建场景。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>Token 校验；</li>
+     *   <li>请求字段与 confirmed 校验；</li>
+     *   <li>调用 DB 权威层创建场景；</li>
+     *   <li>返回场景契约并写审计。</li>
+     * </ol>
+     */
+    @PostMapping("/scenes")
+    public AdminOperationResponse<Scene> createScene(
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody CreateSceneRequest request) {
+        verifyToken(token);
+        request.validate();
+        return execute("CREATE_SCENE", request.getSceneId(), null, request,
+                new AdminAction<Scene>() {
+                    @Override
+                    public Scene run() {
+                        return service.createScene(request.getSceneId(),
+                                request.getMode(), request.getLayout(),
+                                request.getInitialLocalSeq(), request.getOwnerApp());
+                    }
+                });
+    }
+
+    /** 创建逻辑槽。slotId 决定号码空间，创建后不能随意复用或修改。 */
+    @PostMapping("/scenes/{sceneId}/slots")
+    public AdminOperationResponse<SlotState> createSlot(
+            @PathVariable String sceneId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody CreateSlotRequest request) {
+        verifyToken(token);
+        request.validate();
+        return execute("CREATE_SLOT", sceneId, request.getSlotId(), request,
+                new AdminAction<SlotState>() {
+                    @Override
+                    public SlotState run() {
+                        return service.createSlot(sceneId, request.getSlotId(),
+                                request.getEpoch(), request.getRouteVersion(),
+                                request.getOwner());
+                    }
+                });
+    }
+
+    /** 查询槽权威状态：epoch、routeVersion、runtimeState、authorizedEnd。 */
+    @GetMapping("/slots/{sceneId}/{slotId}")
+    public SlotState getSlot(@PathVariable String sceneId,
+                             @PathVariable int slotId,
+                             @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        return requireFound(service.getSlotState(sceneId, slotId), "slot",
+                sceneId + "/" + slotId);
+    }
+
+    /**
+     * 冻结槽。
+     *
+     * <p>这是止血动作，API 层不做额外审批确认；但必须记录操作人与原因。
+     * 冻结后底层服务应拒绝 authorize 和补段。</p>
+     */
+    @PostMapping("/slots/{sceneId}/{slotId}/freeze")
+    public AdminOperationResponse<SlotState> freezeSlot(
+            @PathVariable String sceneId,
+            @PathVariable int slotId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody FreezeSlotRequest request) {
+        verifyToken(token);
+        request.validate();
+        return execute("FREEZE_SLOT", sceneId, slotId, request,
+                new AdminAction<SlotState>() {
+                    @Override
+                    public SlotState run() {
+                        service.freezeSlot(sceneId, slotId);
+                        return service.getSlotState(sceneId, slotId);
+                    }
+                });
+    }
+
+    /**
+     * 恢复槽。
+     *
+     * <p>必须确认故障根因已处理。API 要求 approved=true 且 confirmText
+     * 精确匹配，避免把 FROZEN 误恢复为 NORMAL。</p>
+     */
+    @PostMapping("/slots/{sceneId}/{slotId}/resume")
+    public AdminOperationResponse<SlotState> resumeSlot(
+            @PathVariable String sceneId,
+            @PathVariable int slotId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody ResumeSlotRequest request) {
+        verifyToken(token);
+        request.validate();
+        return execute("RESUME_SLOT", sceneId, slotId, request,
+                new AdminAction<SlotState>() {
+                    @Override
+                    public SlotState run() {
+                        service.resumeSlot(sceneId, slotId);
+                        return service.getSlotState(sceneId, slotId);
+                    }
+                });
+    }
+
+    /**
+     * 提升 epoch 并进入 DB_ONLY。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>要求调用方确认旧入口已隔离；</li>
+     *   <li>要求审批与精确确认文本；</li>
+     *   <li>底层以 expectedEpoch 做 CAS；</li>
+     *   <li>推进 safeAuthorizedEnd 并废弃旧代授权；</li>
+     *   <li>返回 DB_ONLY 新代状态。</li>
+     * </ol>
+     */
+    @PostMapping("/slots/{sceneId}/{slotId}/promote-db-only")
+    public AdminOperationResponse<SlotState> promoteDbOnly(
+            @PathVariable String sceneId,
+            @PathVariable int slotId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody PromoteDbOnlyRequest request) {
+        verifyToken(token);
+        request.validate();
+        return execute("PROMOTE_DB_ONLY", sceneId, slotId, request,
+                new AdminAction<SlotState>() {
+                    @Override
+                    public SlotState run() {
+                        return service.promoteEpochToDbOnly(sceneId, slotId,
+                                request.getExpectedEpoch(),
+                                request.getSafeAuthorizedEnd(),
+                                request.getOperator(), request.getReason());
+                    }
+                });
+    }
+
+    /**
+     * 关闭场景。
+     *
+     * <p>CLOSED 是只读终态。关闭后不释放号码空间，也不允许重新打开。</p>
+     */
+    @PostMapping("/scenes/{sceneId}/close")
+    public AdminOperationResponse<Scene> closeScene(
+            @PathVariable String sceneId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody CloseSceneRequest request) {
+        verifyToken(token);
+        request.validate();
+        return execute("CLOSE_SCENE", sceneId, null, request,
+                new AdminAction<Scene>() {
+                    @Override
+                    public Scene run() {
+                        service.closeScene(sceneId);
+                        return service.getScene(sceneId);
+                    }
+                });
+    }
+
+    /** 按 rangeId 查询 DB 大区间授权。 */
+    @GetMapping("/ranges/{rangeId}")
+    public RangeGrant getRange(@PathVariable String rangeId,
+                               @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        return requireFound(service.getRangeGrant(rangeId), "range grant", rangeId);
+    }
+
+    /** 按 allocId 查询 Redis 小批观测。 */
+    @GetMapping("/allocations/{allocId}")
+    public AllocObservation getAllocation(@PathVariable String allocId,
+                                          @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        return requireFound(service.getAllocObservation(allocId), "allocation", allocId);
+    }
+
+    /**
+     * 手动对账一个槽。
+     *
+     * <p>对账只读，不会自动冻结或恢复。报告中的 CRITICAL 应由值班根据
+     * Runbook 决定是否执行 freeze / promote。</p>
+     */
+    @PostMapping("/reconciliations")
+    public AdminOperationResponse<ReconciliationReport> reconcile(
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody ReconcileRequest request) {
+        verifyToken(token);
+        request.validate();
+        if (reconciler == null) {
+            throw new AdminReconciliationUnavailableException(
+                    "SegmentReconciler is not configured for the current backend");
+        }
+        return execute("RECONCILE", request.getSceneId(), request.getSlotId(),
+                request, new AdminAction<ReconciliationReport>() {
+                    @Override
+                    public ReconciliationReport run() {
+                        return reconciler.reconcile(request.getSceneId(),
+                                request.getSlotId());
+                    }
+                });
+    }
+
+    /** 查询最近管理操作审计。 */
+    @GetMapping("/audits/operations")
+    public List<AdminAuditRecord> listAudits(
+            @RequestParam(value = "limit", defaultValue = "100") int limit,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        if (limit <= 0 || limit > 1000) {
+            throw new IllegalArgumentException("limit must be between 1 and 1000");
+        }
+        return auditRecorder.list(limit);
+    }
+
+    /** 查询单个管理操作审计。 */
+    @GetMapping("/audits/operations/{operationId}")
+    public AdminAuditRecord getAudit(@PathVariable String operationId,
+                                     @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        AdminAuditRecord record = auditRecorder.get(operationId);
+        if (record == null) {
+            throw new IllegalArgumentException(
+                    "admin operation not found: " + operationId);
+        }
+        return record;
+    }
+
+    private void verifyToken(String token) {
+        if (!tokenVerifier.verify(token)) {
+            throw new AdminAuthenticationException("invalid admin token");
+        }
+    }
+
+    /**
+     * 把底层“可能返回 null”的查询结果转换为管理 API 的 404 语义。
+     *
+     * <p>AegisIdService 的单对象查询契约允许实现返回 null；对控制台来说，
+     * 200 + null body 是未定义行为。这里统一抛出包含 “not found” 的
+     * AegisIdException，由 AdminApiExceptionHandler 映射为 HTTP 404。</p>
+     */
+    private <T> T requireFound(T value, String resourceType, String resourceId) {
+        if (value == null) {
+            throw new AegisIdException(resourceType + " not found: " + resourceId);
+        }
+        return value;
+    }
+
+    /**
+     * 统一执行管理动作。
+     *
+     * <p>审计流程：</p>
+     * <ol>
+     *   <li>生成 operationId；</li>
+     *   <li>写 SUBMITTED；</li>
+     *   <li>执行动作；</li>
+     *   <li>成功写 SUCCESS 并返回结果；</li>
+     *   <li>失败写 FAILED 后原样抛出异常，由统一异常处理器映射 HTTP 状态。</li>
+     * </ol>
+     */
+    private <T> AdminOperationResponse<T> execute(String operationType,
+                                                  String sceneId, Integer slotId,
+                                                  AdminOperationRequest request,
+                                                  AdminAction<T> action) {
+        String operationId = UUID.randomUUID().toString();
+        AdminAuditRecord submitted = new AdminAuditRecord(operationId, operationType,
+                sceneId, slotId, request.getOperator(), request.getReason(),
+                AdminAuditStatus.SUBMITTED, System.currentTimeMillis(), null);
+        auditRecorder.record(submitted);
+        try {
+            T result = action.run();
+            auditRecorder.record(submitted.withStatus(AdminAuditStatus.SUCCESS,
+                    System.currentTimeMillis(), null));
+            return new AdminOperationResponse<T>(operationId, "SUCCESS", result);
+        } catch (RuntimeException ex) {
+            auditRecorder.record(submitted.withStatus(AdminAuditStatus.FAILED,
+                    System.currentTimeMillis(), ex.getMessage()));
+            throw ex;
+        }
+    }
+
+    /** 内部动作回调，便于统一包装审计流程。 */
+    private interface AdminAction<T> {
+        T run();
+    }
+}

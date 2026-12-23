@@ -1,0 +1,150 @@
+package com.meepio.middleware.aegis.id.boot;
+
+import com.meepio.middleware.aegis.id.core.AegisIdException;
+import com.meepio.middleware.aegis.id.core.AegisIdService;
+import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
+import com.meepio.middleware.aegis.id.core.config.AegisIdBackend;
+import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
+import com.meepio.middleware.aegis.id.core.intent.AllocationIntentStore;
+import com.meepio.middleware.aegis.id.core.intent.FileAllocationIntentStore;
+import com.meepio.middleware.aegis.id.core.intent.FileRangeAuthorizationIntentStore;
+import com.meepio.middleware.aegis.id.core.intent.RangeAuthorizationIntentStore;
+import com.meepio.middleware.aegis.id.core.segment.DefaultSegmentAllocator;
+import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
+import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
+import com.meepio.middleware.aegis.id.core.service.LayeredAegisIdService;
+import com.meepio.middleware.aegis.id.mybatis.MyBatisAegisIdAuthority;
+import org.springframework.beans.factory.ObjectProvider;
+import com.meepio.middleware.aegis.id.redis.RedisScriptExecutor;
+import com.meepio.middleware.aegis.id.redis.RedisSegmentStore;
+import com.meepio.middleware.aegis.id.redis.SocketRedisScriptExecutor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Aegis ID Spring Boot 自动装配。
+ *
+ * <p>自动装配遵守平台的三层协议：</p>
+ * <ol>
+ *   <li>DB 是权威层：只有 {@link MyBatisAegisIdAuthority} 可以推进授权边界；</li>
+ *   <li>Redis 是拆段层：只在已授权区间内给 JVM 分配小批；</li>
+ *   <li>JVM 是消费层：使用请求前持久化的 alloc_id 做幂等恢复。</li>
+ * </ol>
+ *
+ * <p>{@code MYBATIS_REDIS} 模式要求应用提供 {@link SqlSessionTemplate}
+ * 和事务管理器。Aegis ID 不隐式创建 DataSource，避免数据库连接配置与应用
+ * 主事务配置发生分裂。Redis 访问通过 {@link RedisScriptExecutor} 抽象注入。
+ * 应用可以提供自己的执行器；未提供时，Boot 模块会按 {@code aegis.id.redis.*}
+ * 配置创建内置 Socket + RESP 执行器，保证最小依赖也能启动。</p>
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(AegisIdProperties.class)
+public class AegisIdAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean
+    public AegisIdSettings aegisIdSettings(AegisIdProperties properties) {
+        return properties.toSettings();
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
+            havingValue = "MYBATIS_REDIS")
+    @ConditionalOnBean(SqlSessionTemplate.class)
+    @ConditionalOnMissingBean(AegisIdAuthority.class)
+    public AegisIdAuthority aegisIdAuthority(SqlSessionTemplate sqlSessionTemplate,
+            PlatformTransactionManager transactionManager) {
+        return new MyBatisAegisIdAuthority(sqlSessionTemplate,
+                new TransactionTemplate(transactionManager));
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
+            havingValue = "MYBATIS_REDIS")
+    @ConditionalOnMissingBean(SegmentAllocator.class)
+    public SegmentAllocator segmentAllocator(
+            ObjectProvider<RedisScriptExecutor> executorProvider) {
+        // 执行器通过 ObjectProvider 延迟获取，避免同一个自动装配类内部
+        // Bean 定义顺序影响 @ConditionalOnBean 的判定。
+        RedisScriptExecutor executor = executorProvider.getIfAvailable();
+        if (executor == null) {
+            throw new AegisIdException(
+                    "MYBATIS_REDIS backend requires a RedisScriptExecutor bean");
+        }
+        return new DefaultSegmentAllocator(new RedisSegmentStore(executor));
+    }
+
+    /**
+     * 默认 Redis 脚本执行器。
+     *
+     * <p>这是一个短连接 Socket + RESP 实现，支持单机 Redis、密码和 database。
+     * 它不包含连接池、Cluster 或 Sentinel；生产高性能场景应提供自定义
+     * {@link RedisScriptExecutor} Bean，自动装配会优先使用自定义实现。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
+            havingValue = "MYBATIS_REDIS")
+    @ConditionalOnMissingBean(RedisScriptExecutor.class)
+    public RedisScriptExecutor redisScriptExecutor(AegisIdProperties properties) {
+        AegisIdProperties.Redis redis = properties.getRedis();
+        return new SocketRedisScriptExecutor(
+                redis.getHost(),
+                redis.getPort(),
+                redis.getPassword(),
+                redis.getDatabase(),
+                redis.getConnectTimeoutMillis(),
+                redis.getReadTimeoutMillis());
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
+            havingValue = "MYBATIS_REDIS")
+    @ConditionalOnMissingBean(AllocationIntentStore.class)
+    public AllocationIntentStore allocationIntentStore(AegisIdProperties properties) {
+        return new FileAllocationIntentStore(properties.defaultIntentDirectory());
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
+            havingValue = "MYBATIS_REDIS")
+    @ConditionalOnMissingBean(RangeAuthorizationIntentStore.class)
+    public RangeAuthorizationIntentStore rangeAuthorizationIntentStore(
+            AegisIdProperties properties) {
+        return new FileRangeAuthorizationIntentStore(properties.defaultIntentDirectory());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(AegisIdService.class)
+    public AegisIdService aegisIdService(AegisIdSettings settings,
+            ObjectProvider<AegisIdAuthority> authorityProvider,
+            ObjectProvider<SegmentAllocator> allocatorProvider,
+            ObjectProvider<AllocationIntentStore> intentStoreProvider,
+            ObjectProvider<RangeAuthorizationIntentStore> rangeIntentStoreProvider) {
+        if (settings.getBackend() == null
+                || settings.getBackend() == AegisIdBackend.MEMORY) {
+            return new InMemoryAegisIdService(settings);
+        }
+
+        AegisIdAuthority authority = authorityProvider.getIfAvailable();
+        SegmentAllocator allocator = allocatorProvider.getIfAvailable();
+        AllocationIntentStore intentStore = intentStoreProvider.getIfAvailable();
+        RangeAuthorizationIntentStore rangeIntentStore =
+                rangeIntentStoreProvider.getIfAvailable();
+        if (authority == null || allocator == null || intentStore == null) {
+            throw new AegisIdException("MYBATIS_REDIS backend requires AegisIdAuthority, "
+                    + "SegmentAllocator and AllocationIntentStore beans");
+        }
+        LayeredAegisIdService service = new LayeredAegisIdService(authority, allocator,
+                intentStore, settings.getAllocBatchSize(), settings.getConsumer(),
+                rangeIntentStore);
+        service.recoverPendingAllocations();
+        return service;
+    }
+}

@@ -1,0 +1,10 @@
+aegis:
+  id:
+    # 示例应用默认使用内存后端，可直接启动并验证 API。
+    # 生产分层模式请将 backend 改为 MYBATIS_REDIS，并按 README 提供
+    # SqlSessionTemplate、PlatformTransactionManager 与 RedisScriptExecutor。
+    backend: MEMORY
+    mode: UNIQUE_TREND
+    layout: V1_SLOT8_SEQ55
+    initial-local-seq: 0
+    owner-app: example

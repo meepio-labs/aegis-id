@@ -1,0 +1,91 @@
+CREATE TABLE IF NOT EXISTS id_scene (
+    scene_id VARCHAR(64) NOT NULL PRIMARY KEY,
+    mode VARCHAR(32) NOT NULL,
+    id_layout_version VARCHAR(32) NOT NULL,
+    initial_local_seq BIGINT UNSIGNED NOT NULL,
+    scene_status VARCHAR(32) NOT NULL,
+    owner_app VARCHAR(64) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    CONSTRAINT ck_id_scene_mode CHECK (mode IN ('UNIQUE_TREND', 'STRICT_CONTIGUOUS')),
+    CONSTRAINT ck_id_scene_status CHECK (scene_status IN ('ACTIVE', 'FROZEN', 'CLOSED'))
+);
+
+CREATE TABLE IF NOT EXISTS id_slot_state (
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NOT NULL,
+    epoch BIGINT UNSIGNED NOT NULL,
+    route_version BIGINT UNSIGNED NOT NULL,
+    authorized_end BIGINT UNSIGNED NOT NULL,
+    runtime_state VARCHAR(32) NOT NULL,
+    owner VARCHAR(64) NOT NULL,
+    version BIGINT UNSIGNED NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (scene_id, slot_id),
+    KEY idx_id_slot_scene_runtime (scene_id, runtime_state),
+    CONSTRAINT ck_id_slot_runtime CHECK (runtime_state IN ('NORMAL', 'SUSPECT', 'DB_ONLY', 'FROZEN'))
+);
+
+CREATE TABLE IF NOT EXISTS id_range_grant (
+    range_id CHAR(36) NOT NULL PRIMARY KEY,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NOT NULL,
+    epoch BIGINT UNSIGNED NOT NULL,
+    start BIGINT UNSIGNED NOT NULL,
+    end BIGINT UNSIGNED NOT NULL,
+    owner VARCHAR(64) NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    request_fingerprint CHAR(64) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    KEY idx_id_range_slot (scene_id, slot_id, epoch, start),
+    KEY idx_id_range_status (scene_id, slot_id, status),
+    CONSTRAINT uq_id_range_slot_epoch_start UNIQUE (scene_id, slot_id, epoch, start),
+    CONSTRAINT ck_id_range_status CHECK (status IN ('REQUESTED', 'GRANTED', 'INSTALLED', 'CONSUMING', 'CLOSED', 'ABANDONED', 'UNCERTAIN')),
+    CONSTRAINT ck_id_range_boundary CHECK (end > start)
+);
+
+CREATE TABLE IF NOT EXISTS id_route (
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NOT NULL,
+    route_version BIGINT UNSIGNED NOT NULL,
+    epoch BIGINT UNSIGNED NOT NULL,
+    redis_bucket VARCHAR(255) NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    published_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (scene_id, slot_id, route_version),
+    KEY idx_id_route_active (scene_id, slot_id, status),
+    CONSTRAINT ck_id_route_status CHECK (status IN ('ACTIVE', 'DRAINING', 'CLOSED'))
+);
+
+CREATE TABLE IF NOT EXISTS id_control_operation (
+    operation_id CHAR(36) NOT NULL PRIMARY KEY,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NULL,
+    operation_type VARCHAR(64) NOT NULL,
+    expected_epoch BIGINT UNSIGNED NOT NULL,
+    actual_epoch BIGINT UNSIGNED NOT NULL,
+    operator VARCHAR(64) NOT NULL,
+    result VARCHAR(32) NOT NULL,
+    detail JSON NULL,
+    created_at DATETIME(3) NOT NULL,
+    KEY idx_id_control_slot_time (scene_id, slot_id, created_at),
+    KEY idx_id_control_type (operation_type, result, created_at)
+);
+
+CREATE TABLE IF NOT EXISTS id_alloc_observation (
+    alloc_id CHAR(36) NOT NULL PRIMARY KEY,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NOT NULL,
+    epoch BIGINT UNSIGNED NOT NULL,
+    range_id CHAR(36) NOT NULL,
+    start BIGINT UNSIGNED NOT NULL,
+    end BIGINT UNSIGNED NOT NULL,
+    consumer VARCHAR(64) NOT NULL,
+    request_fingerprint CHAR(64) NOT NULL,
+    observed_status VARCHAR(32) NOT NULL,
+    collected_at DATETIME(3) NOT NULL,
+    KEY idx_id_alloc_slot (scene_id, slot_id, epoch, range_id),
+    KEY idx_id_alloc_consumer (consumer, collected_at),
+    CONSTRAINT ck_id_alloc_status CHECK (observed_status IN ('REQUESTED', 'ALLOCATED', 'CONSUMING', 'CLOSED', 'ABANDONED', 'UNCERTAIN'))
+);
