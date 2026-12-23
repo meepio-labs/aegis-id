@@ -5,6 +5,8 @@ import com.meepio.middleware.aegis.id.admin.audit.InMemoryAdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
+import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
 import org.springframework.beans.factory.ObjectProvider;
@@ -63,6 +65,21 @@ public class AegisIdAdminAutoConfiguration {
     }
 
     /**
+     * 默认内存对账报告存储。
+     *
+     * <p>管理后台即使未开启定时对账，也需要保留手动对账结果，供值班
+     * 查看和后续审计。生产应用可提供自己的存储实现，本 Bean 会退让。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(ReconciliationReportStore.class)
+    public ReconciliationReportStore reconciliationReportStore(
+            AdminConsoleProperties properties) {
+        properties.validateForEnabled();
+        return new InMemoryReconciliationReportStore(
+                properties.getReconciliationCapacity());
+    }
+
+    /**
      * 默认对账器。
      *
      * <p>只有容器中同时存在 DB authority 和 Redis allocator 时才创建。
@@ -89,9 +106,11 @@ public class AegisIdAdminAutoConfiguration {
     public AegisIdAdminController aegisIdAdminController(
             AegisIdService service,
             ObjectProvider<SegmentReconciler> reconcilerProvider,
+            ObjectProvider<ReconciliationReportStore> reportStoreProvider,
             AdminTokenVerifier tokenVerifier,
             AdminAuditRecorder auditRecorder) {
         return new AegisIdAdminController(service,
-                reconcilerProvider.getIfAvailable(), tokenVerifier, auditRecorder);
+                reconcilerProvider.getIfAvailable(),
+                reportStoreProvider.getIfAvailable(), tokenVerifier, auditRecorder);
     }
 }

@@ -11,7 +11,10 @@ import com.meepio.middleware.aegis.id.core.intent.FileRangeAuthorizationIntentSt
 import com.meepio.middleware.aegis.id.core.intent.RangeAuthorizationIntentStore;
 import com.meepio.middleware.aegis.id.core.reconcile.LoggingReconciliationAlertListener;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationAlertListener;
+import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationJob;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationMetrics;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationTarget;
 import com.meepio.middleware.aegis.id.core.reconcile.ScheduledReconciliationService;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
@@ -182,6 +185,22 @@ public class AegisIdAutoConfiguration {
         return new LoggingReconciliationAlertListener();
     }
 
+    /**
+     * 默认内存对账执行记录存储。
+     *
+     * <p>仅在定时对账开启时创建，避免未使用对账的应用额外持有状态。
+     * 生产应用可以提供自己的 ReconciliationReportStore Bean，本实现退让。</p>
+     */
+    @Bean
+    @ConditionalOnBean(SegmentReconciler.class)
+    @ConditionalOnMissingBean(ReconciliationReportStore.class)
+    public ReconciliationReportStore reconciliationReportStore(
+            AegisIdProperties properties) {
+        properties.getReconciliation().validate();
+        return new InMemoryReconciliationReportStore(
+                properties.getReconciliation().getReportCapacity());
+    }
+
     @Bean(destroyMethod = "shutdown")
     @ConditionalOnBean(SegmentReconciler.class)
     public ScheduledExecutorService aegisIdReconciliationExecutor() {
@@ -195,6 +214,8 @@ public class AegisIdAutoConfiguration {
             SegmentReconciler reconciler,
             ReconciliationAlertListener listener,
             AegisIdProperties properties,
+            ObjectProvider<ReconciliationReportStore> reportStoreProvider,
+            ObjectProvider<ReconciliationMetrics> metricsProvider,
             @Qualifier("aegisIdReconciliationExecutor")
             ScheduledExecutorService executor) {
         AegisIdProperties.Reconciliation configuration = properties.getReconciliation();
@@ -204,7 +225,9 @@ public class AegisIdAutoConfiguration {
         for (AegisIdProperties.Target target : configuration.getTargets()) {
             targets.add(ReconciliationTarget.of(target.getSceneId(), target.getSlotId()));
         }
-        ReconciliationJob job = new ReconciliationJob(reconciler, listener, targets);
+        ReconciliationJob job = new ReconciliationJob(reconciler, listener, targets,
+                reportStoreProvider.getIfAvailable(),
+                metricsProvider.getIfAvailable());
         return new ScheduledReconciliationService(job, executor,
                 configuration.getInitialDelayMillis(), configuration.getPeriodMillis());
     }

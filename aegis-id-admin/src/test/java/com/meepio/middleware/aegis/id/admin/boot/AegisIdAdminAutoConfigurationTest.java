@@ -3,6 +3,8 @@ package com.meepio.middleware.aegis.id.admin.boot;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
+import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
 import org.junit.After;
 import org.junit.Test;
@@ -72,6 +74,8 @@ public class AegisIdAdminAutoConfigurationTest {
         AegisIdAdminController controller =
                 context.getBean(AegisIdAdminController.class);
         assertNotNull(controller);
+        assertTrue(context.getBean(ReconciliationReportStore.class)
+                instanceof InMemoryReconciliationReportStore);
     }
 
     private ConfigurableApplicationContext run(String... properties) {

@@ -1,9 +1,17 @@
 package com.meepio.middleware.aegis.id.boot;
 
 import com.meepio.middleware.aegis.id.core.AegisIdService;
+import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
+import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationMetrics;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
+import com.meepio.middleware.aegis.id.core.segment.DefaultSegmentAllocator;
+import com.meepio.middleware.aegis.id.core.segment.InMemoryAtomicSegmentStore;
+import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
+import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
 import com.meepio.middleware.aegis.id.redis.InMemoryRedisScriptExecutor;
 import com.meepio.middleware.aegis.id.redis.SocketRedisScriptExecutor;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -195,9 +203,31 @@ public class AegisIdAutoConfigurationTest {
                 "aegis.id.reconciliation.targets[0].slot-id=3");
 
         assertNotNull(context.getBean(SegmentReconciler.class));
+        assertNotNull(context.getBean(ReconciliationReportStore.class));
         assertTrue(context.getBean(
                 com.meepio.middleware.aegis.id.core.reconcile.ScheduledReconciliationService.class)
                 .isStarted());
+    }
+
+    /**
+     * 验证开启定时对账时，默认内存报告存储和 Micrometer 指标适配器会同时装配。
+     *
+     * <p>测试提供最小 authority / allocator Bean，只验证组件装配，不在启动阶段
+     * 执行真实对账，避免测试依赖外部 DB 或 Redis。</p>
+     */
+    @Test
+    public void shouldCreateReconciliationReportStoreAndMetrics() {
+        context = run(ReconciliationMetricsConfiguration.class,
+                "aegis.id.reconciliation.enabled=true",
+                "aegis.id.reconciliation.initial-delay-millis=3600000",
+                "aegis.id.reconciliation.period-millis=3600000",
+                "aegis.id.reconciliation.targets[0].scene-id=order",
+                "aegis.id.reconciliation.targets[0].slot-id=3");
+
+        assertNotNull(context.getBean(ReconciliationReportStore.class));
+        ReconciliationMetrics metrics = context.getBean(ReconciliationMetrics.class);
+        assertTrue(metrics instanceof MicrometerReconciliationMetrics);
+        assertNotNull(context.getBean(SimpleMeterRegistry.class));
     }
 
     private static ConfigurableApplicationContext run(Class<?> configuration,
@@ -243,6 +273,50 @@ public class AegisIdAutoConfigurationTest {
         @Bean
         public SimpleMeterRegistry simpleMeterRegistry() {
             return new SimpleMeterRegistry();
+        }
+    }
+
+    /**
+     * 对账指标测试配置。
+     *
+     * <p>提供一个同时实现 AegisIdService 与 AegisIdAuthority 的单一内存
+     * Bean，并补充最小 allocator，使 SegmentReconciler、默认报告存储和指标
+     * 适配器可以被自动装配；initial delay 设置为 1 小时，
+     * 避免测试进程运行期间触发真实任务。</p>
+     */
+    @Configuration
+    @ImportAutoConfiguration({AegisIdAutoConfiguration.class,
+            AegisIdMetricsAutoConfiguration.class})
+    static class ReconciliationMetricsConfiguration {
+        /** 同一个实例同时以 AegisIdService / AegisIdAuthority 类型暴露。 */
+        private final InMemoryAegisIdService sharedService =
+                new InMemoryAegisIdService(new AegisIdSettings());
+        private final SimpleMeterRegistry sharedRegistry = new SimpleMeterRegistry();
+
+        @Bean
+        public SimpleMeterRegistry simpleMeterRegistry() {
+            return sharedRegistry;
+        }
+
+        @Bean
+        public AegisIdAuthority aegisIdAuthority() {
+            return sharedService;
+        }
+
+        /**
+         * 提供一个不实现 AegisIdAuthority 的服务 Bean。
+         *
+         * <p>这样容器中只有一个 authority 定义；同时满足 AegisIdService 的
+         * ConditionalOnMissingBean，阻止自动配置再创建一个内存服务。</p>
+         */
+        @Bean
+        public AegisIdService aegisIdService() {
+            return new MetricsAegisIdService(sharedService, sharedRegistry);
+        }
+
+        @Bean
+        public SegmentAllocator segmentAllocator() {
+            return new DefaultSegmentAllocator(new InMemoryAtomicSegmentStore());
         }
     }
 

@@ -14,6 +14,13 @@ import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
+import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionRecord;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionStatus;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationIssue;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReport;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationSeverity;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.segment.DefaultSegmentAllocator;
 import com.meepio.middleware.aegis.id.core.segment.InMemoryAtomicSegmentStore;
@@ -24,6 +31,8 @@ import org.junit.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.util.Arrays;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -46,6 +55,7 @@ public class AegisIdAdminControllerTest {
     private InMemoryAegisIdService service;
     private InMemoryAtomicSegmentStore segmentStore;
     private SegmentReconciler reconciler;
+    private ReconciliationReportStore reportStore;
     private InMemoryAdminAuditRecorder auditRecorder;
     private MockMvc mockMvc;
 
@@ -55,10 +65,12 @@ public class AegisIdAdminControllerTest {
         segmentStore = new InMemoryAtomicSegmentStore();
         DefaultSegmentAllocator allocator = new DefaultSegmentAllocator(segmentStore);
         reconciler = new SegmentReconciler(service, allocator);
+        reportStore = new InMemoryReconciliationReportStore(100);
 
         auditRecorder = new InMemoryAdminAuditRecorder(100);
         AegisIdAdminController controller = new AegisIdAdminController(
-                service, reconciler, new AdminTokenVerifier(TOKEN), auditRecorder);
+                service, reconciler, reportStore,
+                new AdminTokenVerifier(TOKEN), auditRecorder);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new AdminApiExceptionHandler())
                 .build();
@@ -207,6 +219,109 @@ public class AegisIdAdminControllerTest {
                 .andExpect(jsonPath("$.status").value("SUCCESS"))
                 .andExpect(jsonPath("$.result.sceneId").value("order"))
                 .andExpect(jsonPath("$.result.healthy").value(true));
+    }
+
+    /**
+     * 手动对账后必须能从管理 API 查询执行记录。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>手动触发一次健康对账；</li>
+     *   <li>从存储中取得 reportId；</li>
+     *   <li>列表接口返回该记录；</li>
+     *   <li>详情接口返回状态、耗时和差异明细；</li>
+     *   <li>不存在的 reportId 返回 404。</li>
+     * </ol>
+     */
+    @Test
+    public void shouldStoreAndQueryManualReconciliationRecord() throws Exception {
+        RangeGrant grant = prepareSceneSlotAndGrant("order", 3, "R-001", 100L);
+        new DefaultSegmentAllocator(segmentStore).install(
+                InstallSegmentCommand.first(grant, 1L, 1L));
+        service.markRangeInstalled("R-001");
+
+        ReconcileRequest request = new ReconcileRequest();
+        request.setSceneId("order");
+        request.setSlotId(3);
+        request.setOperator("oncall");
+        request.setReason("record check");
+
+        mockMvc.perform(post("/api/reconciliations")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
+
+        ReconciliationExecutionRecord record = reportStore.list(
+                1, "order", 3, ReconciliationExecutionStatus.SUCCESS).get(0);
+
+        mockMvc.perform(get("/api/reconciliations")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].reportId").value(record.getReportId()))
+                .andExpect(jsonPath("$[0].status").value("SUCCESS"))
+                .andExpect(jsonPath("$[0].healthy").value(true))
+                .andExpect(jsonPath("$[0].durationMillis").exists());
+
+        mockMvc.perform(get("/api/reconciliations/{reportId}", record.getReportId())
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reportId").value(record.getReportId()))
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.issueCount").value(0))
+                .andExpect(jsonPath("$.issues").isArray());
+
+        mockMvc.perform(get("/api/reconciliations/not-exist")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    /**
+     * 验证列表过滤条件和差异明细序列化。
+     *
+     * <p>记录由测试直接写入，用于稳定验证 API 的查询契约；真实记录来源
+     * 由手动/定时对账测试覆盖。</p>
+     */
+    @Test
+    public void shouldFilterReconciliationRecordsAndReturnIssueDetails() throws Exception {
+        ReconciliationIssue info = new ReconciliationIssue("INFO_CODE",
+                ReconciliationSeverity.INFO, "info message", "expected", "observed");
+        ReconciliationIssue critical = new ReconciliationIssue("CRITICAL_CODE",
+                ReconciliationSeverity.CRITICAL, "critical message",
+                "expected", "observed");
+        ReconciliationReport report = new ReconciliationReport("order", 3,
+                1000L, Arrays.asList(info, critical));
+        reportStore.record(ReconciliationExecutionRecord.success(
+                "report-success", report, 1000L, 1005L));
+        reportStore.record(ReconciliationExecutionRecord.failure(
+                "report-failure", "order", 4, 2000L, 2003L,
+                "simulated failure"));
+        reportStore.record(ReconciliationExecutionRecord.failure(
+                "report-other-scene", "payment", 3, 3000L, 3002L,
+                "other scene"));
+
+        mockMvc.perform(get("/api/reconciliations")
+                        .param("status", "FAILED")
+                        .param("sceneId", "order")
+                        .param("slotId", "4")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].reportId").value("report-failure"))
+                .andExpect(jsonPath("$[0].errorMessage").value("simulated failure"));
+
+        mockMvc.perform(get("/api/reconciliations/report-success")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.healthy").value(false))
+                .andExpect(jsonPath("$.critical").value(true))
+                .andExpect(jsonPath("$.infoCount").value(1))
+                .andExpect(jsonPath("$.criticalCount").value(1))
+                .andExpect(jsonPath("$.issues[0].code").value("INFO_CODE"))
+                .andExpect(jsonPath("$.issues[1].code").value("CRITICAL_CODE"));
     }
 
     @Test

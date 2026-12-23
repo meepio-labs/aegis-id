@@ -84,6 +84,11 @@
 - `ReconciliationAlertListener` 告警 SPI，内置日志实现，可桥接内部告警系统。
 - `ReconciliationJob` 支持多个 scene + slot 目标，并捕获 DB / Redis 读取异常，
   避免 ScheduledExecutorService 周期任务被静默取消。
+- `ReconciliationExecutionRecord` 保存一次执行的状态、耗时、健康结果、差异数量
+  和结构化差异，用于管理后台查询和事后审计。
+- `ReconciliationReportStore` 提供执行记录写入和查询 SPI，内置容量受限的内存
+  环形缓冲；重启后不保留历史。
+- `ReconciliationMetrics` 提供执行结果、差异级别和耗时指标 SPI。
 - `ScheduledReconciliationService` 提供幂等 start / stop 和固定延迟调度，
   不拥有线程池生命周期。
 
@@ -128,6 +133,12 @@
   - 支持首次延迟和固定延迟周期；
   - 由 `SmartLifecycle` 启停，容器关闭时先取消任务再关闭线程池；
   - 对账仍为只读，不自动冻结槽或提升 epoch。
+- 对账运行观测：
+  - 每次执行写入 `ReconciliationExecutionRecord`；
+  - 支持配置内存报告容量 `aegis.id.reconciliation.report-capacity`；
+  - Micrometer 自动输出 `aegis.id.reconciliation.result`、
+    `aegis.id.reconciliation.issues` 和 `aegis.id.reconciliation.duration`；
+  - `critical` 表示对账成功但发现 CRITICAL，`error` 表示执行异常，二者分开统计。
 
 ### 管理控制面 API
 
@@ -140,6 +151,8 @@
 - 创建场景、创建槽、关闭场景。
 - 冻结槽、恢复槽和提升 DB_ONLY。
 - 单槽只读对账；未装配 `SegmentReconciler` 时返回 503，不伪造健康报告。
+- 查询最近对账执行记录，支持 `limit / sceneId / slotId / status` 过滤。
+- 按 `reportId` 查询单次执行记录和差异明细。
 - 查询接口把底层 null 结果映射为 404。
 - 所有写操作记录 `SUBMITTED → SUCCESS / FAILED` 内存审计。
 - 创建场景要求 `confirmed=true`。
@@ -167,12 +180,12 @@
 
 | 模块 | 结果 |
 | --- | --- |
-| core | 26 个测试通过 |
+| core | 27 个测试通过 |
 | mybatis | 11 个 H2 集成测试通过 |
 | redis | 6 个测试通过（含 Socket + RESP 协议测试） |
 | spring | 编译通过 |
-| spring-boot-starter | 6 个自动装配测试通过 |
-| admin | 13 个测试通过 |
+| spring-boot-starter | 7 个自动装配测试通过 |
+| admin | 15 个测试通过 |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -235,11 +248,11 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 ### 对账与观测
 
 核心只读对账器、结构化报告、告警监听器、可调度 Job 和 Boot 定时对账自动装配
-已实现。尚未实现：
+已实现，并补充了执行记录、结果 / 差异 / 耗时指标和管理 API 查询。尚未实现：
 
 - 管理后台的对账报告页面；
 - 业务落库 ID 抽样对账；
-- 对账任务执行次数、失败次数、最近报告时间等扩展指标；
+- 对账执行记录的 DB 持久化（当前为进程内容量受限存储）；
 - 重复、跳号、停滞和恢复延迟报表；
 - 自动把 CRITICAL 转换成冻结动作的审批流。
 
@@ -294,7 +307,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 1. 提供并压测真实 Redis 客户端适配器。
 2. 用真实 Redis 验证 Lua 脚本和 Cluster hash tag。
 3. 完成入口隔离编排和从 DB_ONLY 恢复 NORMAL 的受控流程。
-4. 实现定时对账自动装配、管理后台 UI 和监控指标上报。
+4. 实现管理后台 UI、对账记录持久化和生产级告警报表。
 5. 完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。
