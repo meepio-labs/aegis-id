@@ -2,6 +2,7 @@ package com.meepio.middleware.aegis.id.admin.web;
 
 import com.meepio.middleware.aegis.id.admin.api.AdminOperationRequest;
 import com.meepio.middleware.aegis.id.admin.api.AdminOperationResponse;
+import com.meepio.middleware.aegis.id.admin.api.AuditExportRequest;
 import com.meepio.middleware.aegis.id.admin.api.BusinessReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.CloseSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSceneRequest;
@@ -11,6 +12,8 @@ import com.meepio.middleware.aegis.id.admin.api.PromoteDbOnlyRequest;
 import com.meepio.middleware.aegis.id.admin.api.ReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.ResumeSlotRequest;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditExportResult;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditExporter;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
 import com.meepio.middleware.aegis.id.admin.boot.AdminTokenVerifier;
@@ -45,6 +48,10 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 
 import java.util.List;
 import java.util.UUID;
@@ -92,6 +99,9 @@ public final class AegisIdAdminController {
 
     /** 控制操作审计。 */
     private final AdminAuditRecorder auditRecorder;
+
+    /** 审计导出器：从审计存储读取记录并生成 CSV。 */
+    private final AdminAuditExporter auditExporter;
 
     /**
      * 严格连号独立服务。
@@ -217,6 +227,7 @@ public final class AegisIdAdminController {
         this.reportStore = reportStore;
         this.securityManager = securityManager;
         this.auditRecorder = auditRecorder;
+        this.auditExporter = new AdminAuditExporter(auditRecorder);
         this.strictContiguousIdService = strictContiguousIdService;
         this.businessIdSampleReconciler = businessIdSampleReconciler;
     }
@@ -627,6 +638,57 @@ public final class AegisIdAdminController {
                     "admin operation not found: " + operationId);
         }
         return record;
+    }
+
+    /**
+     * 导出管理操作审计。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>认证并校验 AUDIT_EXPORT 权限；</li>
+     *   <li>校验导出条件和行数上限；</li>
+     *   <li>写 SUBMITTED 审计；</li>
+     *   <li>生成 UTF-8 CSV；</li>
+     *   <li>写 SUCCESS / FAILED 审计并返回 CSV。</li>
+     * </ol>
+     *
+     * <p>导出动作本身也会进入审计，operationType 固定为 AUDIT_EXPORT。
+     * 成功审计的 message 只记录导出行数，不记录 CSV 内容，避免审计表被
+     * 大字段放大，也避免二次泄露导出数据。</p>
+     */
+    @PostMapping(value = "/audits/exports", produces = "text/csv")
+    public ResponseEntity<String> exportAudits(
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody AuditExportRequest request) {
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.AUDIT_EXPORT, request.getSceneId(),
+                request.getSlotId(), request);
+        request.validate();
+
+        String operationId = UUID.randomUUID().toString();
+        AdminAuditRecord submitted = new AdminAuditRecord(
+                operationId, "AUDIT_EXPORT",
+                request.getSceneId(), request.getSlotId(),
+                principal.getUserId(), principal.getSourceType(),
+                request.getReason(), AdminAuditStatus.SUBMITTED,
+                System.currentTimeMillis(), null);
+        auditRecorder.record(submitted);
+        try {
+            AdminAuditExportResult result = auditExporter.export(request);
+            auditRecorder.record(submitted.withStatus(AdminAuditStatus.SUCCESS,
+                    System.currentTimeMillis(),
+                    "exported " + result.getRowCount() + " rows"));
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.valueOf("text/csv;charset=UTF-8"));
+            headers.set(HttpHeaders.CONTENT_DISPOSITION,
+                    "attachment; filename=aegis-admin-audit.csv");
+            return new ResponseEntity<String>(result.getCsv(), headers, HttpStatus.OK);
+        } catch (RuntimeException ex) {
+            auditRecorder.record(submitted.withStatus(AdminAuditStatus.FAILED,
+                    System.currentTimeMillis(), ex.getMessage()));
+            throw ex;
+        }
     }
 
     /**

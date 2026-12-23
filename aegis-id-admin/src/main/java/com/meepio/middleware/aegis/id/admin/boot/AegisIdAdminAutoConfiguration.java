@@ -2,6 +2,7 @@ package com.meepio.middleware.aegis.id.admin.boot;
 
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.InMemoryAdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.audit.MyBatisAdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
@@ -24,6 +25,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Aegis ID 管理后台自动装配。
@@ -99,8 +103,18 @@ public class AegisIdAdminAutoConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean
-    public AdminAuditRecorder adminAuditRecorder(AdminConsoleProperties properties) {
+    public AdminAuditRecorder adminAuditRecorder(
+            AdminConsoleProperties properties,
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
         properties.validateForEnabled();
+        SqlSessionTemplate sqlSessionTemplate = sqlSessionTemplateProvider.getIfAvailable();
+        PlatformTransactionManager transactionManager =
+                transactionManagerProvider.getIfAvailable();
+        if (sqlSessionTemplate != null && transactionManager != null) {
+            return new MyBatisAdminAuditRecorder(sqlSessionTemplate,
+                    new TransactionTemplate(transactionManager));
+        }
         return new InMemoryAdminAuditRecorder(properties.getAuditCapacity());
     }
 
