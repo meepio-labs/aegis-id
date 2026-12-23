@@ -10,6 +10,7 @@ import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
+import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
 import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.BeanCreationException;
@@ -146,6 +147,7 @@ public class AegisIdAdminAutoConfiguration {
             ObjectProvider<SegmentReconciler> reconcilerProvider,
             ObjectProvider<ReconciliationReportStore> reportStoreProvider,
             ObjectProvider<AdminSecurityManager> securityManagerProvider,
+            ObjectProvider<StrictContiguousIdService> strictServiceProvider,
             AdminAuditRecorder auditRecorder) {
         properties.validateForEnabled();
         AdminSecurityManager securityManager = securityManagerProvider.getIfAvailable();
@@ -159,6 +161,7 @@ public class AegisIdAdminAutoConfiguration {
         }
         return new AegisIdAdminController(service,
                 reconcilerProvider.getIfAvailable(),
-                reportStoreProvider.getIfAvailable(), securityManager, auditRecorder);
+                reportStoreProvider.getIfAvailable(), securityManager,
+                strictServiceProvider.getIfAvailable(), auditRecorder);
     }
 }

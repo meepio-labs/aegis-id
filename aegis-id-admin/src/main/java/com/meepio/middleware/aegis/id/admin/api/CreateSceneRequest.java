@@ -7,15 +7,15 @@ import com.meepio.middleware.aegis.id.core.layout.IdMode;
  * 创建场景请求。
  *
  * <p>模式与布局是场景创建时冻结的契约。confirmed=true 表示调用方已经理解：
- * UNIQUE_TREND 允许跳号，不承诺跨槽全局严格递增；STRICT_CONTIGUOUS 当前
- * 会被底层服务拒绝。</p>
+ * UNIQUE_TREND 允许跳号，不承诺跨槽全局严格递增；STRICT_CONTIGUOUS 走
+ * 独立低 TPS 串行链路，必须与业务事务绑定。</p>
  */
 public final class CreateSceneRequest extends AdminOperationRequest {
 
     /** 场景 ID，全局唯一，创建后不可修改。 */
     private String sceneId;
 
-    /** 发号模式。当前只允许 UNIQUE_TREND。 */
+    /** 发号模式：UNIQUE_TREND 或 STRICT_CONTIGUOUS；创建后不可修改。 */
     private IdMode mode;
 
     /** ID 位宽布局。当前只允许 V1_SLOT8_SEQ55。 */

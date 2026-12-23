@@ -13,6 +13,7 @@ import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.SegmentState;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
 import com.meepio.middleware.aegis.id.core.model.Segment;
@@ -300,6 +301,16 @@ public class LayeredAegisIdServiceTest {
 
         @Override
         public Scene getScene(String sceneId) {
+            throw new UnsupportedOperationException("not used by this test");
+        }
+
+        @Override
+        public List<Scene> listScenes(SceneQuery query) {
+            throw new UnsupportedOperationException("not used by this test");
+        }
+
+        @Override
+        public List<SlotState> listSlots(String sceneId) {
             throw new UnsupportedOperationException("not used by this test");
         }
 

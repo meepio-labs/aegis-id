@@ -6,6 +6,7 @@ import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -125,6 +126,16 @@ public final class MetricsAegisIdService implements AegisIdService {
     @Override
     public Scene getScene(String sceneId) {
         return delegate.getScene(sceneId);
+    }
+
+    @Override
+    public List<Scene> listScenes(SceneQuery query) {
+        return delegate.listScenes(query);
+    }
+
+    @Override
+    public List<SlotState> listSlots(String sceneId) {
+        return delegate.listSlots(sceneId);
     }
 
     @Override

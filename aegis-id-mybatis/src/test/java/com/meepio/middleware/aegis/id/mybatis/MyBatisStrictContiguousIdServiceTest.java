@@ -4,6 +4,9 @@ import com.meepio.middleware.aegis.id.core.AegisIdException;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneStatus;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceState;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceStatus;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.Before;
@@ -142,5 +145,24 @@ public class MyBatisStrictContiguousIdServiceTest {
         } catch (AegisIdException expected) {
             // 关闭后的场景只能审计，不能继续发号。
         }
+    }
+
+    @Test
+    public void shouldExposeStrictSequenceStateAndCloseItConsistently() {
+        authority.createScene("invoice", IdMode.STRICT_CONTIGUOUS,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "finance");
+        transactionTemplate.execute(status -> service.nextId("invoice"));
+
+        StrictSequenceState active = service.getSequence("invoice");
+        assertEquals(1L, active.getCurrentSeq());
+        assertEquals(IdLayout.V1_SLOT8_SEQ55.maxSequence(), active.getMaxSeq());
+        assertEquals(StrictSequenceStatus.ACTIVE, active.getStatus());
+
+        // 通用控制面关闭场景时，场景行和独立序列行必须同事务变为 CLOSED。
+        authority.closeScene("invoice");
+
+        StrictSequenceState closed = service.getSequence("invoice");
+        assertEquals(StrictSequenceStatus.CLOSED, closed.getStatus());
+        assertEquals(SceneStatus.CLOSED, authority.getScene("invoice").getStatus());
     }
 }

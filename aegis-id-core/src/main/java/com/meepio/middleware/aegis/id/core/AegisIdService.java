@@ -5,6 +5,7 @@ import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
 
 import java.util.List;
@@ -87,6 +88,22 @@ public interface AegisIdService {
     void closeScene(String sceneId);
 
     Scene getScene(String sceneId);
+
+    /**
+     * 分页查询场景契约。
+     *
+     * <p>该查询只用于控制面展示，不参与发号热路径。实现必须先校验
+     * {@link SceneQuery}，并返回稳定排序后的当前页数据。</p>
+     */
+    List<Scene> listScenes(SceneQuery query);
+
+    /**
+     * 查询场景下全部槽状态。
+     *
+     * <p>V1 不给槽列表分页，因为一个场景的槽上限受布局约束（V1 为 256）。
+     * 若未来布局支持大规模槽，必须先补充分页协议，不能沿用全量列表。</p>
+     */
+    List<SlotState> listSlots(String sceneId);
 
     SlotState getSlotState(String sceneId, int slotId);
 

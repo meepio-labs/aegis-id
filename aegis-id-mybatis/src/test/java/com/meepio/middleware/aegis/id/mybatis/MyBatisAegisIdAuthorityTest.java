@@ -8,6 +8,8 @@ import com.meepio.middleware.aegis.id.core.model.AllocStatus;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.RangeGrantStatus;
 import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.SceneQuery;
+import com.meepio.middleware.aegis.id.core.model.SceneStatus;
 import com.meepio.middleware.aegis.id.core.model.SlotRuntimeState;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -74,6 +76,50 @@ public class MyBatisAegisIdAuthorityTest {
         assertEquals(0L, scene.getInitialLocalSeq());
         assertEquals(0L, slot.getAuthorizedEnd());
         assertEquals(SlotRuntimeState.NORMAL, slot.getRuntimeState());
+    }
+
+    @Test
+    public void shouldListScenesWithFiltersAndPagination() {
+        authority.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "order-app");
+        authority.createScene("payment", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "payment-app");
+
+        List<Scene> all = authority.listScenes(new SceneQuery(
+                10, 0, IdMode.UNIQUE_TREND, SceneStatus.ACTIVE, null));
+        List<Scene> secondPage = authority.listScenes(new SceneQuery(
+                1, 1, null, SceneStatus.ACTIVE, null));
+        List<Scene> ownerFiltered = authority.listScenes(new SceneQuery(
+                10, 0, null, null, "payment-app"));
+
+        assertEquals(2, all.size());
+        assertEquals("order", all.get(0).getSceneId());
+        assertEquals("payment", all.get(1).getSceneId());
+        assertEquals(1, secondPage.size());
+        assertEquals("payment", secondPage.get(0).getSceneId());
+        assertEquals(1, ownerFiltered.size());
+        assertEquals("payment", ownerFiltered.get(0).getSceneId());
+    }
+
+    @Test
+    public void shouldListSlotsInSlotIdOrderAndRejectUnknownScene() {
+        authority.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "app");
+        authority.createSlot("order", 5, 1L, 1L, "owner-5");
+        authority.createSlot("order", 1, 1L, 1L, "owner-1");
+
+        List<SlotState> slots = authority.listSlots("order");
+
+        assertEquals(2, slots.size());
+        assertEquals(1, slots.get(0).getSlotId());
+        assertEquals(5, slots.get(1).getSlotId());
+
+        try {
+            authority.listSlots("missing");
+            fail("unknown scene must not be treated as an empty slot list");
+        } catch (AegisIdException expected) {
+            // 未知场景必须保持 404 语义，不能与空槽列表混淆。
+        }
     }
 
     @Test

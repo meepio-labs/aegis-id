@@ -11,7 +11,11 @@ import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
+import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
 import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
+import com.meepio.middleware.aegis.id.core.model.Scene;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceState;
+import com.meepio.middleware.aegis.id.core.model.StrictSequenceStatus;
 import org.junit.After;
 import org.junit.Test;
 import org.springframework.boot.SpringApplication;
@@ -20,6 +24,7 @@ import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Collections;
 
@@ -129,6 +134,29 @@ public class AegisIdAdminAutoConfigurationTest {
         assertNotNull(manager.authenticate("any-sso-ticket"));
     }
 
+    /**
+     * 自动装配必须把可选严格连号服务注入控制面。
+     *
+     * <p>这里通过反射检查私有字段，目的不是测试字段实现细节，而是证明
+     * ObjectProvider 的可选依赖没有在装配层丢失；否则运行时只能表现为
+     * 严格序列查询 503，问题难以从外部发现。</p>
+     */
+    @Test
+    public void shouldInjectOptionalStrictContiguousService() {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, StrictServiceConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        AegisIdAdminController controller =
+                context.getBean(AegisIdAdminController.class);
+        Object injected = ReflectionTestUtils.getField(
+                controller, "strictContiguousIdService");
+
+        assertTrue(injected instanceof StrictContiguousIdService);
+    }
+
     private ConfigurableApplicationContext run(String... properties) {
         SpringApplication application = application();
         return application.run(properties);
@@ -158,6 +186,36 @@ public class AegisIdAdminAutoConfigurationTest {
         @Bean
         public AegisIdService aegisIdService() {
             return new InMemoryAegisIdService(new AegisIdSettings());
+        }
+    }
+
+    /** 提供一个只读严格连号服务，用于验证可选注入路径。 */
+    @Configuration
+    static class StrictServiceConfiguration {
+        @Bean
+        public StrictContiguousIdService strictContiguousIdService() {
+            return new StrictContiguousIdService() {
+                @Override
+                public long nextId(String sceneId) {
+                    throw new UnsupportedOperationException("auto-configuration test");
+                }
+
+                @Override
+                public Scene getScene(String sceneId) {
+                    throw new UnsupportedOperationException("auto-configuration test");
+                }
+
+                @Override
+                public StrictSequenceState getSequence(String sceneId) {
+                    return new StrictSequenceState(sceneId, 0L, 0L,
+                            StrictSequenceStatus.ACTIVE);
+                }
+
+                @Override
+                public void closeScene(String sceneId) {
+                    throw new UnsupportedOperationException("auto-configuration test");
+                }
+            };
         }
     }
 
