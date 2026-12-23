@@ -443,7 +443,7 @@ mvn -o test
 最近一次全量验证结果：
 
 - core：27 个测试（含对账器、执行记录与任务异常隔离）
-- mybatis：11 个 H2 集成测试
+- mybatis：16 个 H2 集成测试（含严格连号事务语义）
 - redis：6 个测试，包含 Socket + RESP 协议测试
 - spring-boot-starter：7 个自动装配测试
 - registry-api：8 个注册中心 SPI 测试

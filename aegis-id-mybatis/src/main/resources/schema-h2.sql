@@ -74,3 +74,12 @@ CREATE TABLE IF NOT EXISTS id_alloc_observation (
     observed_status VARCHAR(32) NOT NULL,
     collected_at TIMESTAMP(3) NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS id_strict_sequence (
+    scene_id VARCHAR(64) NOT NULL PRIMARY KEY,
+    current_seq BIGINT NOT NULL,
+    max_seq BIGINT NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    created_at TIMESTAMP(3) NOT NULL,
+    updated_at TIMESTAMP(3) NOT NULL
+);

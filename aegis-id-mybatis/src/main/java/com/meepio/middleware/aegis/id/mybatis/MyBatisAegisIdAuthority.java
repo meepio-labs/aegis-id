@@ -18,12 +18,14 @@ import com.meepio.middleware.aegis.id.mybatis.entity.RangeGrantEntity;
 import com.meepio.middleware.aegis.id.mybatis.entity.RouteEntity;
 import com.meepio.middleware.aegis.id.mybatis.entity.SceneEntity;
 import com.meepio.middleware.aegis.id.mybatis.entity.SlotStateEntity;
+import com.meepio.middleware.aegis.id.mybatis.entity.StrictSequenceEntity;
 import com.meepio.middleware.aegis.id.mybatis.mapper.AllocObservationMapper;
 import com.meepio.middleware.aegis.id.mybatis.mapper.ControlOperationMapper;
 import com.meepio.middleware.aegis.id.mybatis.mapper.RangeGrantMapper;
 import com.meepio.middleware.aegis.id.mybatis.mapper.RouteMapper;
 import com.meepio.middleware.aegis.id.mybatis.mapper.SceneMapper;
 import com.meepio.middleware.aegis.id.mybatis.mapper.SlotStateMapper;
+import com.meepio.middleware.aegis.id.mybatis.mapper.StrictSequenceMapper;
 import org.apache.ibatis.session.Configuration;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.transaction.TransactionStatus;
@@ -115,6 +117,7 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
         registerMapper(configuration, RangeGrantMapper.class);
         registerMapper(configuration, AllocObservationMapper.class);
         registerMapper(configuration, ControlOperationMapper.class);
+        registerMapper(configuration, StrictSequenceMapper.class);
     }
 
     private static void registerMapper(Configuration configuration, Class<?> mapperType) {
@@ -153,6 +156,19 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
 
                 // Step 3：插入场景并回读数据库默认值 / 时间戳，返回持久化后的契约。
                 sceneMapper().insert(entity);
+
+                // Step 4：严格连号场景需要同步初始化独立串行序列行。
+                // 该行不参与通用 slot 授权，只服务 STRICT_CONTIGUOUS 的事务绑定发号。
+                if (mode == IdMode.STRICT_CONTIGUOUS) {
+                    StrictSequenceEntity sequence = new StrictSequenceEntity();
+                    sequence.setSceneId(sceneId);
+                    sequence.setCurrentSeq(initialLocalSeq);
+                    sequence.setMaxSeq(layout.maxSequence());
+                    sequence.setStatus("ACTIVE");
+                    sequence.setCreatedAt(now);
+                    sequence.setUpdatedAt(now);
+                    strictSequenceMapper().insert(sequence);
+                }
                 return toScene(sceneMapper().selectBySceneId(sceneId));
             }
         });
@@ -172,6 +188,7 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
             public SlotState doInTransaction(TransactionStatus status) {
                 // Step 1：锁住场景，防止与 closeScene 等控制面操作并发交错。
                 Scene scene = lockScene(sceneId);
+                requireUniqueTrendScene(scene, "createSlot");
                 if (scene.getStatus() != SceneStatus.ACTIVE) {
                     throw new AegisIdException("scene is not active: " + sceneId);
                 }
@@ -246,6 +263,7 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
                 // Step 1：锁定场景与槽。场景锁用于阻止关闭/控制操作并发修改；
                 // 槽锁串行化同一槽的授权边界推进。
                 Scene scene = lockScene(sceneId);
+                requireUniqueTrendScene(scene, "authorize");
                 SlotState slot = lockSlot(sceneId, slotId);
                 if (scene.getStatus() != SceneStatus.ACTIVE) {
                     throw new AegisIdException("scene is not active: " + sceneId);
@@ -415,6 +433,7 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
                 // Step 1：锁住场景与槽。场景锁防止 closeScene 并发提交，
                 // 槽锁串行化 epoch/routeVersion 的条件推进。
                 Scene scene = lockScene(sceneId);
+                requireUniqueTrendScene(scene, "promoteEpochToDbOnly");
                 SlotState slot = lockSlot(sceneId, slotId);
                 if (scene.getStatus() != SceneStatus.ACTIVE) {
                     throw new AegisIdException("scene is not active: " + sceneId);
@@ -619,6 +638,10 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
         transactionTemplate.execute(new TransactionCallback<Void>() {
             @Override
             public Void doInTransaction(TransactionStatus status) {
+                // Step 1：锁定场景契约，严格连号场景禁止进入通用槽控制流程。
+                Scene scene = lockScene(sceneId);
+                requireUniqueTrendScene(scene, operationType);
+
                 // Step 1：锁定槽状态，读取当前 epoch 和乐观锁版本。
                 SlotState slot = lockSlot(sceneId, slotId);
 
@@ -688,6 +711,10 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
         return sqlSessionTemplate.getMapper(AllocObservationMapper.class);
     }
 
+    private StrictSequenceMapper strictSequenceMapper() {
+        return sqlSessionTemplate.getMapper(StrictSequenceMapper.class);
+    }
+
     private ControlOperationMapper controlOperationMapper() {
         return sqlSessionTemplate.getMapper(ControlOperationMapper.class);
     }
@@ -705,6 +732,21 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
         }
         if (initialLocalSeq < 0 || initialLocalSeq > layout.maxSequence()) {
             throw new AegisIdException("initialLocalSeq out of range");
+        }
+    }
+
+    /**
+     * 严格连号场景不允许走通用号段路径。
+     *
+     * <p>两种模式的 SLA 不同：UNIQUE_TREND 允许预占、跳号和 Redis 拆段；
+     * STRICT_CONTIGUOUS 只允许事务内串行推进。这里的显式拒绝用于防止
+     * 业务误把严格场景挂到 slot / range / Redis 链路上。</p>
+     */
+    private static void requireUniqueTrendScene(Scene scene, String operation) {
+        if (scene.getMode() != IdMode.UNIQUE_TREND) {
+            throw new AegisIdException(operation
+                    + " only supports UNIQUE_TREND scenes, current mode="
+                    + scene.getMode());
         }
     }
 

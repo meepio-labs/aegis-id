@@ -57,6 +57,19 @@
 - sequence、epoch、route_version 使用十进制字符串比较和加法，避免 Lua number 超过 `2^53` 丢精度。
 - Redis Key 使用槽级 hash tag，保证 state 和 alloc Key 落在同一个 Cluster slot。
 
+### 严格连号独立链路
+
+- 新增 `StrictContiguousIdService` 独立接口，不复用通用号段热路径。
+- 新增 `id_strict_sequence` 表，`current_seq` 只在业务事务内推进。
+- `MyBatisStrictContiguousIdService` 执行流程：
+  - 校验当前线程存在真实数据库事务；
+  - 行锁读取 `id_scene`，确认 `STRICT_CONTIGUOUS` / `ACTIVE`；
+  - 行锁读取 `id_strict_sequence`；
+  - 条件推进 `current_seq` 并检查容量上限；
+  - 使用场景布局编码固定 `slot=0` 的完整 ID。
+- 业务事务回滚时，序列推进必须一起回滚，保证“成功提交的编号连续”。
+- 严格场景显式禁止进入通用 slot / range / Redis / JVM 双缓冲路径。
+
 ### JVM 本地服务
 
 - `LayeredAegisIdService` 组合 DB authority、Redis allocator 和本地双缓冲。
@@ -253,7 +266,7 @@
 | 模块 | 结果 |
 | --- | --- |
 | core | 27 个测试通过 |
-| mybatis | 11 个 H2 集成测试通过 |
+| mybatis | 16 个 H2 集成测试通过（含严格连号事务语义） |
 | redis | 6 个测试通过（含 Socket + RESP 协议测试） |
 | spring | 编译通过 |
 | spring-boot-starter | 7 个自动装配测试通过 |
@@ -346,7 +359,8 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 
 ### 严格连号
 
-`STRICT_CONTIGUOUS` 当前仅保留枚举与契约，不会创建成功。独立串行链路、业务事务绑定和未决编号管理尚未实现。
+`STRICT_CONTIGUOUS` 独立串行链路已实现，包含独立序列表、事务绑定发号和通用号段路径隔离。
+尚未实现的是管理后台专属入口、业务事务模板封装和严格连号审批流。
 
 ### 服务形态与注册中心适配
 
