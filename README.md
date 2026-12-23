@@ -32,6 +32,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | 模块 | 说明 |
 | --- | --- |
 | `aegis-id-core` | 纯 Java 8 核心域、ID 编码、内存实现、分层服务和本地 range / alloc 意图文件 |
+| `aegis-id-drill` | 协议级确定性故障演练：DB / Redis 响应丢失、Redis 回退、重启恢复、并发补段和序列耗尽 |
 | `aegis-id-mybatis` | MyBatis DB 权威实现，附 H2 / MySQL DDL |
 | `aegis-id-redis` | Redis Lua 原子 install / allocate / get，内置 Socket + RESP 最小执行器，并支持自定义客户端适配 |
 | `aegis-id-spring` | 纯 Spring 装配 |
@@ -63,6 +64,28 @@ mvn -Pboot-4 test
 
 注意：SDK 自身始终按 Java 8 class 文件输出；Boot 3 / Boot 4 应用进程仍需满足
 对应 Spring Boot 版本的最低 Java 运行时要求。
+
+## 协议级故障演练
+
+`aegis-id-drill` 提供确定性故障注入工具和可重复测试，不依赖真实 DB / Redis：
+
+| 演练 | 验证目标 |
+| --- | --- |
+| DB authorize 已提交但响应丢失 | `range_id` 标记 UNCERTAIN，重试幂等返回原授权，不二次推进边界 |
+| Redis allocate 已写入但响应丢失 | `alloc_id` 标记 UNCERTAIN，重试命中原区间，cursor 不重复推进 |
+| JVM 崩溃后重启 | 恢复未确认 alloc，只做审计；旧批次不重新进入本地 buffer |
+| Redis 主从回退 | 对账发现 OBSERVED alloc 缺失；冻结并提升 epoch，不刷新旧状态重新领号 |
+| 多实例并发补段 | 原子拆段保证 ID 不重叠；允许双缓冲预取产生尾部跳号 |
+| sequence 接近容量上限 | 授权与拆层停止，不回绕到 0 |
+
+运行演练：
+
+```bash
+mvn -pl aegis-id-drill test
+```
+
+该模块验证的是协议与状态机边界；真实 DB 超时、Redis 主从切换、容器强杀、
+网络分区和槽迁移中断仍需要在集成环境执行专项演练。
 
 ## 快速开始：MEMORY
 
@@ -426,7 +449,8 @@ mvn -o test
 - registry-api：8 个注册中心 SPI 测试
 - server：8 个 REMOTE 数据面 / 注册生命周期测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
-- admin：15 个管理控制面测试
+- admin：19 个管理控制面测试
+- drill：6 个协议故障演练测试
 - example：编译通过
 
 ## 文档
@@ -438,6 +462,7 @@ mvn -o test
 - [管理后台产品设计](docs/04-admin-console-product-design.md)
 - [实现状态](docs/05-implementation-status.md)
 - [服务形态与注册中心适配设计](docs/06-service-form-and-registry-adaptation.md)
+- [协议级故障演练](docs/07-fault-injection-drills.md)
 
 ## 当前边界
 
