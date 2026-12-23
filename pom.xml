@@ -62,6 +62,7 @@
         <module>aegis-id-spring-boot-starter</module>
         <module>aegis-id-registry-api</module>
         <module>aegis-id-server</module>
+        <module>aegis-id-client</module>
         <module>aegis-id-admin</module>
         <module>aegis-id-example</module>
     </modules>

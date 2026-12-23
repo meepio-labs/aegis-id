@@ -185,6 +185,24 @@
 - 注册生命周期由 `SmartLifecycle` 管理，启动注册、停止反注册；
 - 注册失败会向外抛出，避免服务已可发现但注册元数据不可信。
 
+`REMOTE` 业务客户端 SDK（`aegis-id-client`）：
+
+- 纯 Java 8 实现，支持 Boot 2 的 `spring.factories` 和 Boot 3 / 4 的
+  `AutoConfiguration.imports` 双注册。
+- `AegisIdClient` 与平台内部 `AegisIdService` 分离，业务方只能取号，不能触发
+  授权、安装、冻结或 epoch 提升等控制面动作。
+- `nextIdWithMetadata` 返回 ID、sceneId、slotId 和服务端生成时间；
+  `getIdText()` 提供 64 位 ID 的字符串形态，避免 JavaScript / Lua 精度丢失。
+- 通过 `ServiceEndpointSelector` 选点，支持业务方自定义选择器，或基于
+  `ServiceRegistryClient` 默认创建带失败冷却的轮询选择器。
+- 默认使用 JDK `HttpURLConnection` 传输，不引入第三方 HTTP 客户端；连接和读取
+  超时分离，并限制单次响应最大字节数。
+- 请求 Token 通过 `X-Aegis-Server-Token` 传递。
+- 服务端响应中的 ID 必须是 JSON 字符串，且 sceneId / slotId 必须与请求一致。
+- 安全重试边界：`next-id` 不是幂等接口；只有请求确定未送达的连接阶段失败才
+  允许换端点重试，读超时、HTTP 错误和响应校验失败均不自动重试。
+- 5xx 会标记实例失败并进入冷却；4xx 通常代表配置或鉴权错误，不临时摘除实例。
+
 `aegis-id-registry-api`：
 
 - 纯 Java 8，无 Spring 和具体注册中心依赖；
@@ -212,6 +230,7 @@
 | spring-boot-starter | 7 个自动装配测试通过 |
 | registry-api | 8 个测试通过 |
 | server | 8 个测试通过 |
+| client | 19 个测试通过 |
 | admin | 15 个测试通过 |
 | example | 编译通过 |
 
