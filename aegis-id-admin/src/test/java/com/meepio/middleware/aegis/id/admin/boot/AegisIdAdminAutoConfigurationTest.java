@@ -11,6 +11,9 @@ import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSample;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReader;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReconciler;
 import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
 import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
 import com.meepio.middleware.aegis.id.core.model.Scene;
@@ -157,6 +160,29 @@ public class AegisIdAdminAutoConfigurationTest {
         assertTrue(injected instanceof StrictContiguousIdService);
     }
 
+    /**
+     * 宿主提供业务样本 Reader 时，自动装配应创建业务采样对账器并注入控制面。
+     *
+     * <p>该测试证明可选能力不会在装配层丢失。若注入失败，端点会表现为
+     * 永远 503，而 Bean 表面看起来仍然创建成功，问题不容易从启动日志发现。</p>
+     */
+    @Test
+    public void shouldCreateAndInjectBusinessSampleReconcilerWhenReaderExists() {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, BusinessReaderConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        assertNotNull(context.getBean(BusinessIdSampleReconciler.class));
+        AegisIdAdminController controller =
+                context.getBean(AegisIdAdminController.class);
+        Object injected = ReflectionTestUtils.getField(
+                controller, "businessIdSampleReconciler");
+
+        assertTrue(injected instanceof BusinessIdSampleReconciler);
+    }
+
     private ConfigurableApplicationContext run(String... properties) {
         SpringApplication application = application();
         return application.run(properties);
@@ -214,6 +240,26 @@ public class AegisIdAdminAutoConfigurationTest {
                 @Override
                 public void closeScene(String sceneId) {
                     throw new UnsupportedOperationException("auto-configuration test");
+                }
+            };
+        }
+    }
+
+    /** 提供一个只读业务样本 Reader，验证可选业务对账能力装配。 */
+    @Configuration
+    static class BusinessReaderConfiguration {
+        @Bean
+        public BusinessIdSampleReader businessIdSampleReader() {
+            return new BusinessIdSampleReader() {
+                @Override
+                public String sourceName() {
+                    return "test-business-db";
+                }
+
+                @Override
+                public java.util.List<BusinessIdSample> readSamples(
+                        String sceneId, int limit) {
+                    return Collections.emptyList();
                 }
             };
         }

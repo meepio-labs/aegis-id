@@ -2,6 +2,7 @@ package com.meepio.middleware.aegis.id.admin.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.meepio.middleware.aegis.id.admin.api.CloseSceneRequest;
+import com.meepio.middleware.aegis.id.admin.api.BusinessReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSlotRequest;
 import com.meepio.middleware.aegis.id.admin.api.FreezeSlotRequest;
@@ -13,11 +14,16 @@ import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
 import com.meepio.middleware.aegis.id.admin.audit.InMemoryAdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.boot.AdminTokenVerifier;
 import com.meepio.middleware.aegis.id.admin.security.AdminRole;
+import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
+import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
+import com.meepio.middleware.aegis.id.admin.web.AdminAuthenticationException;
+import com.meepio.middleware.aegis.id.admin.web.AdminAuthorizationException;
 import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
+import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.SceneStatus;
 import com.meepio.middleware.aegis.id.core.model.StrictSequenceState;
 import com.meepio.middleware.aegis.id.core.model.StrictSequenceStatus;
@@ -30,6 +36,9 @@ import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReport;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationSeverity;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSample;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReader;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReconciler;
 import com.meepio.middleware.aegis.id.core.segment.DefaultSegmentAllocator;
 import com.meepio.middleware.aegis.id.core.segment.InMemoryAtomicSegmentStore;
 import com.meepio.middleware.aegis.id.core.segment.InstallSegmentCommand;
@@ -164,6 +173,123 @@ public class AegisIdAdminControllerTest {
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
     }
 
+    /**
+     * 宿主没有提供业务样本 Reader 时，业务对账端点必须返回 503。
+     *
+     * <p>这里不能返回空报告或 healthy=true：两者都会让调用方误以为已经
+     * 完成对账。缺失 Reader 是装配问题，不是对账结果。</p>
+     */
+    @Test
+    public void shouldReturnServiceUnavailableWhenBusinessReaderIsMissing()
+            throws Exception {
+        BusinessReconcileRequest request = businessReconcileRequest("order", 100);
+
+        mockMvc.perform(post("/api/business-reconciliations")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("RECONCILER_UNAVAILABLE"));
+    }
+
+    /**
+     * 装配业务样本 Reader 后，业务对账应返回报告并写入管理审计。
+     *
+     * <p>执行链路：</p>
+     * <ol>
+     *   <li>创建可解释的平台授权和 alloc 观测；</li>
+     *   <li>提供两条业务样本；</li>
+     *   <li>调用业务对账端点；</li>
+     *   <li>验证报告健康并检查审计状态。</li>
+     * </ol>
+     */
+    @Test
+    public void shouldReconcileBusinessSamplesAndRecordAudit() throws Exception {
+        seedExplainedOrderScene();
+        BusinessIdSampleReconciler businessReconciler = new BusinessIdSampleReconciler(
+                service, new FixedBusinessReader(Arrays.asList(
+                        new BusinessIdSample("order", "order-001", 3L << 55, 1L),
+                        new BusinessIdSample("order", "order-002", (3L << 55) | 1L, 2L))),
+                null);
+        AegisIdAdminController controller = new AegisIdAdminController(
+                service, reconciler, reportStore,
+                new StaticTokenAdminSecurityManager(
+                        new AdminTokenVerifier(TOKEN), "admin", "Admin",
+                        AdminRole.ADMIN, "TEST_TOKEN"),
+                null, businessReconciler, auditRecorder);
+        MockMvc businessMockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new AdminApiExceptionHandler())
+                .build();
+
+        businessMockMvc.perform(post("/api/business-reconciliations")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                businessReconcileRequest("order", 100))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.result.sceneId").value("order"))
+                .andExpect(jsonPath("$.result.mode").value("UNIQUE_TREND"))
+                .andExpect(jsonPath("$.result.sourceName").value("order-db"))
+                .andExpect(jsonPath("$.result.sampleCount").value(2))
+                .andExpect(jsonPath("$.result.healthy").value(true))
+                .andExpect(jsonPath("$.result.critical").value(false));
+
+        AdminAuditRecord audit = auditRecorder.list(1).get(0);
+        org.junit.Assert.assertEquals("BUSINESS_RECONCILE",
+                audit.getOperationType());
+        org.junit.Assert.assertEquals(AdminAuditStatus.SUCCESS, audit.getStatus());
+        org.junit.Assert.assertEquals("admin", audit.getOperator());
+    }
+
+    /**
+     * VIEWER 触发业务对账必须被拒绝，并留下越权审计。
+     *
+     * <p>业务采样会读取业务数据并消耗平台查询资源，因此复用
+     * RECONCILIATION_EXECUTE 权限，而不是仅要求登录成功。</p>
+     */
+    @Test
+    public void shouldRejectBusinessReconcileWhenPrincipalLacksPermission()
+            throws Exception {
+        AdminSecurityManager noPermissionManager =
+                new AdminSecurityManager() {
+                    @Override
+                    public AdminPrincipal authenticate(String presentedToken) {
+                        if (!TOKEN.equals(presentedToken)) {
+                            throw new AdminAuthenticationException("invalid token");
+                        }
+                        return new AdminPrincipal("no-permission-001",
+                                "No Permission", java.util.Collections.emptySet(),
+                                "TEST", java.util.Collections.emptyMap());
+                    }
+
+                    @Override
+                    public void requirePermission(AdminPrincipal principal,
+                            com.meepio.middleware.aegis.id.admin.security.AdminPermission permission) {
+                        throw new AdminAuthorizationException(
+                                "principal lacks " + permission.name());
+                    }
+                };
+        AegisIdAdminController controller = new AegisIdAdminController(
+                service, reconciler, reportStore, noPermissionManager, auditRecorder);
+        MockMvc viewerMockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new AdminApiExceptionHandler())
+                .build();
+
+        viewerMockMvc.perform(post("/api/business-reconciliations")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                businessReconcileRequest("order", 100))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        AdminAuditRecord denied = auditRecorder.list(1).get(0);
+        org.junit.Assert.assertEquals(
+                "ACCESS_DENIED:RECONCILIATION_EXECUTE", denied.getOperationType());
+        org.junit.Assert.assertEquals(AdminAuditStatus.FAILED, denied.getStatus());
+    }
+
     private static final String TOKEN = "test-admin-token";
 
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -190,6 +316,54 @@ public class AegisIdAdminControllerTest {
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new AdminApiExceptionHandler())
                 .build();
+    }
+
+    /** 构造一个合法的业务采样对账请求。 */
+    private static BusinessReconcileRequest businessReconcileRequest(
+            String sceneId, int sampleLimit) {
+        BusinessReconcileRequest request = new BusinessReconcileRequest();
+        request.setSceneId(sceneId);
+        request.setSampleLimit(sampleLimit);
+        request.setReason("business sample reconciliation");
+        return request;
+    }
+
+    /**
+     * 构造可解释的 order 场景。
+     *
+     * <p>平台状态为：slot=3、DB 授权 [0,100)、alloc 观测 [0,40)。
+     * 因此 sequence 0 和 1 都能被 DB 与 Redis/JVM 观测解释。</p>
+     */
+    private void seedExplainedOrderScene() {
+        service.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "order-app");
+        service.createSlot("order", 3, 1L, 1L, "redis-owner");
+        RangeGrant grant = service.authorize("order", 3, "R-001", 100L,
+                "redis-owner", "R-001:redis-owner");
+        service.markRangeInstalled(grant.getRangeId());
+        service.recordAllocation(new AllocObservation("A-001", "order", 3, 1L,
+                "R-001", 0L, 40L, "jvm-1"));
+    }
+
+    /** 固定业务样本 Reader，模拟宿主从业务表读取样本。 */
+    private static final class FixedBusinessReader
+            implements BusinessIdSampleReader {
+        private final java.util.List<BusinessIdSample> samples;
+
+        private FixedBusinessReader(java.util.List<BusinessIdSample> samples) {
+            this.samples = samples;
+        }
+
+        @Override
+        public String sourceName() {
+            return "order-db";
+        }
+
+        @Override
+        public java.util.List<BusinessIdSample> readSamples(
+                String sceneId, int limit) {
+            return new java.util.ArrayList<BusinessIdSample>(samples);
+        }
     }
 
     @Test

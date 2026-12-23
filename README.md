@@ -46,7 +46,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-server` | 最小 REMOTE HTTP 数据面服务，可复用 starter 并注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
-| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账和操作审计 |
+| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账和操作审计 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -350,7 +350,33 @@ OPERATOR / ADMIN` 角色只是权限打包，公司 RBAC 可以在自定义安�
 | 查询 | 场景、槽、range 授权、alloc 观测、审计列表和单条审计 |
 | 场景操作 | 创建场景、创建槽、关闭场景 |
 | 槽操作 | 冻结、恢复、提升 DB_ONLY |
-| 对账 | 单槽只读对账、最近执行记录列表、单条执行记录详情 |
+| 对账 | 单槽只读对账、业务 ID 抽样对账、最近执行记录列表、单条执行记录详情 |
+
+### 业务 ID 抽样对账
+
+平台无法预知每个业务表的结构，因此业务落库抽样对账采用 SPI 方式接入。
+宿主应用实现 `BusinessIdSampleReader`，按稳定顺序从业务库或旁路只读数据源
+返回有限样本；平台只做只读校验，不会修改业务数据和发号状态。
+
+```java
+@Bean
+public BusinessIdSampleReader businessIdSampleReader() {
+    // sourceName 应稳定标识采样来源；
+    // readSamples 只做只读查询，必须限制返回数量且不允许返回 null。
+    return new OrderTableIdSampleReader();
+}
+```
+
+装配 reader 后可调用 `POST /api/business-reconciliations`。请求必须携带
+`sceneId`、`sampleLimit` 和操作原因；`sampleLimit` 为 1～10000。对账器会
+校验样本场景、重复 ID、重复业务键、ID 槽位编码、sequence 边界、range 授权、
+alloc 观测和严格连号 currentSeq。`UNIQUE_TREND` 场景要求样本能被 DB 授权与
+alloc 观测解释；`STRICT_CONTIGUOUS` 场景要求 `slot=0`，且 sequence 小于
+严格序列当前值。
+
+该接口同样保持只读。当前业务抽样报告只在响应中返回并写入操作审计，不会写入
+`ReconciliationReportStore` 的历史表；发现 CRITICAL 也不会自动冻结槽或提升
+epoch。
 
 高危操作有显式防护：创建必须确认 SLA；恢复、关闭和 DB_ONLY 提升要求
 `approved` 与精确 `confirmText`；DB_ONLY 提升还必须确认旧入口已隔离，并携带
@@ -578,7 +604,7 @@ mvn -o test
 
 最近一次全量验证结果：
 
-- core：29 个测试（含对账器、执行记录、场景 / 槽查询与任务异常隔离）
+- core：37 个测试（含对账器、业务 ID 抽样对账、执行记录、场景 / 槽查询与任务异常隔离）
 - mybatis：22 个 H2 集成测试（含严格连号、场景 / 槽查询和对账报告持久化）
 - redis：6 个测试，包含 Socket + RESP 协议测试
 - spring-boot-starter：8 个自动装配测试（含 DB 对账存储和自定义存储覆盖）
@@ -586,7 +612,7 @@ mvn -o test
 - server：8 个 REMOTE 数据面 / 注册生命周期测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
-- admin：26 个管理控制面测试
+- admin：30 个管理控制面测试（含业务抽样对账 API 和自动装配）
 - drill：6 个协议故障演练测试
 - example：编译通过
 
@@ -607,7 +633,7 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 适配器的 Cluster、Sentinel、代理和公司统一 Redis SDK 接入（当前适配器仅支持单机 Redis 自动装配）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表（当前仅提供 API，对账记录已支持 DB 持久化）
+- 管理后台 UI 和重复 / 跳号 / 停滞报表（单槽对账历史已支持 DB 持久化，业务抽样对账当前仅提供实时 API）
 - 管理后台 SSO / RBAC / 审批流和持久化操作审计
 - 完整故障注入演练
 - gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练

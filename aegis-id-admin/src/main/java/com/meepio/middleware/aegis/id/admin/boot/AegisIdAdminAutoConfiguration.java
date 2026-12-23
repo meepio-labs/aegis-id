@@ -10,6 +10,8 @@ import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReader;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReconciler;
 import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
 import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
 import org.springframework.beans.factory.ObjectProvider;
@@ -138,7 +140,38 @@ public class AegisIdAdminAutoConfiguration {
         return new SegmentReconciler(authority, allocator);
     }
 
-    /** 管理控制器。reconciler 允许为空，由端点显式返回 503。 */
+    /**
+     * 默认业务 ID 采样对账器。
+     *
+     * <p>创建条件：</p>
+     * <ol>
+     *   <li>容器中已有 AegisIdService，可以读取平台权威观测；</li>
+     *   <li>宿主提供 BusinessIdSampleReader，可以从业务表或旁路数据源
+     *       读取只读样本。</li>
+     * </ol>
+     *
+     * <p>严格连号服务是可选依赖：UNIQUE_TREND 场景不需要它；
+     * STRICT_CONTIGUOUS 场景在缺少该服务时，对账器会在执行期明确拒绝，
+     * 避免返回无法解释的假健康报告。</p>
+     */
+    @Bean
+    @ConditionalOnBean(BusinessIdSampleReader.class)
+    @ConditionalOnMissingBean(BusinessIdSampleReconciler.class)
+    public BusinessIdSampleReconciler businessIdSampleReconciler(
+            AegisIdService service,
+            BusinessIdSampleReader reader,
+            ObjectProvider<StrictContiguousIdService> strictServiceProvider) {
+        return new BusinessIdSampleReconciler(service, reader,
+                strictServiceProvider.getIfAvailable());
+    }
+
+    /**
+     * 管理控制器。
+     *
+     * <p>SegmentReconciler 和 BusinessIdSampleReconciler 都允许为空，由
+     * 对应端点显式返回 503。这样不同后端可以按需装配能力，同时调用方
+     * 能够明确看到“能力不存在”，而不是得到空结果或假健康报告。</p>
+     */
     @Bean
     @ConditionalOnMissingBean
     public AegisIdAdminController aegisIdAdminController(
@@ -148,6 +181,7 @@ public class AegisIdAdminAutoConfiguration {
             ObjectProvider<ReconciliationReportStore> reportStoreProvider,
             ObjectProvider<AdminSecurityManager> securityManagerProvider,
             ObjectProvider<StrictContiguousIdService> strictServiceProvider,
+            ObjectProvider<BusinessIdSampleReconciler> businessReconcilerProvider,
             AdminAuditRecorder auditRecorder) {
         properties.validateForEnabled();
         AdminSecurityManager securityManager = securityManagerProvider.getIfAvailable();
@@ -162,6 +196,7 @@ public class AegisIdAdminAutoConfiguration {
         return new AegisIdAdminController(service,
                 reconcilerProvider.getIfAvailable(),
                 reportStoreProvider.getIfAvailable(), securityManager,
-                strictServiceProvider.getIfAvailable(), auditRecorder);
+                strictServiceProvider.getIfAvailable(),
+                businessReconcilerProvider.getIfAvailable(), auditRecorder);
     }
 }
