@@ -45,6 +45,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-registry-api` | 注册中心中性 SPI：实例模型、注册客户端、端点选择器和内存 / 轮询实现 |
 | `aegis-id-server` | 最小 REMOTE HTTP 数据面服务，可复用 starter 并注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
+| `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
 | `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账和操作审计 |
 | `aegis-id-example` | 内存模式示例应用 |
 
@@ -503,6 +504,66 @@ String idText = result.getIdText();
 因为此时服务端可能已经消耗一个 ID。调用方若自行补偿，必须接受重复 ID 风险。
 客户端只暴露 `AegisIdClient`，不会向业务应用暴露授权、冻结、epoch 等控制面能力。
 
+### gRPC 数据面（可选）
+
+`aegis-id-grpc` 提供独立于 HTTP 的 gRPC 数据面，默认关闭。它复用宿主应用中的
+`AegisIdService`，不创建额外权威状态。适合多语言接入、需要更强类型协议或希望
+与公司内统一 gRPC 网关打通的场景。
+
+引入模块：
+
+```xml
+<dependency>
+    <groupId>com.meepio.middleware</groupId>
+    <artifactId>aegis-id-grpc</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+</dependency>
+```
+
+服务端配置：
+
+```yaml
+aegis:
+  id:
+    grpc:
+      server:
+        enabled: true
+        port: 9090
+        token: change-me
+        shutdown-grace-millis: 5000
+        max-inbound-message-size: 4194304
+```
+
+客户端配置：
+
+```yaml
+aegis:
+  id:
+    grpc:
+      client:
+        enabled: true
+        target: 127.0.0.1:9090
+        token: change-me
+        deadline-millis: 1000
+        max-inbound-message-size: 4194304
+        plaintext: true
+```
+
+`target` 支持 gRPC 标准 name resolver 语法，例如 `dns:///aegis-id-server:9090`。
+`in-process-name` 仅用于测试和单进程集成，不应出现在生产配置中。
+
+协议与安全边界：
+
+- 服务端通过 `x-aegis-server-token` Metadata 鉴权，使用常量时间比较；
+- `sceneId` / `slotId` 非法返回 `INVALID_ARGUMENT`；
+- `AegisIdException` 映射为 `FAILED_PRECONDITION`；
+- 服务内部错误映射为 `INTERNAL`；
+- ID 以字符串返回，避免 JavaScript / Lua 超过 `2^53` 后丢精度；
+- gRPC `nextId` 与 HTTP `next-id` 一样，不是幂等接口；客户端不自动重试。
+
+生产环境应关闭 `plaintext`，改走 TLS / mTLS。当前 gRPC 依赖统一使用 1.58.0，
+并通过 `grpc-bom` 与显式传递依赖钉版，避免 Boot 4 引入的版本混用。
+
 ## 构建
 
 ```bash
@@ -524,6 +585,7 @@ mvn -o test
 - registry-api：8 个注册中心 SPI 测试
 - server：8 个 REMOTE 数据面 / 注册生命周期测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
+- grpc：7 个协议与自动装配测试
 - admin：26 个管理控制面测试
 - drill：6 个协议故障演练测试
 - example：编译通过
@@ -548,9 +610,10 @@ mvn -o test
 - 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表（当前仅提供 API，对账记录已支持 DB 持久化）
 - 管理后台 SSO / RBAC / 审批流和持久化操作审计
 - 完整故障注入演练
-- gRPC 数据面、真实注册中心适配和注册中心断连 / 实例摘除演练
+- gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练
 
-当前已提供最小 REMOTE HTTP 数据面、REMOTE 客户端 SDK 和注册中心中性 SPI，但
-还不是完整服务化形态；生产使用前仍需补充真实注册中心适配、探活策略和优雅下线演练。
+当前已提供最小 REMOTE HTTP 数据面、REMOTE 客户端 SDK、可选 gRPC 数据面和注册中心
+中性 SPI，但还不是完整服务化形态；生产使用前仍需补充真实注册中心适配、探活策略和
+优雅下线演练。
 
 不要将当前版本直接作为生产唯一性承诺上线。上线前必须先完成实现状态文档中的故障演练和真实 Redis / Cluster 验证。

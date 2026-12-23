@@ -88,6 +88,29 @@
 - 业务事务回滚时，序列推进必须一起回滚，保证“成功提交的编号连续”。
 - 严格场景显式禁止进入通用 slot / range / Redis / JVM 双缓冲路径。
 
+### gRPC 数据面
+
+- 新增 `aegis-id-grpc` 独立模块，不修改 HTTP 数据面和核心协议。
+- 提供 `aegis_id_data.proto`，定义 `NextId` 请求与响应。
+- 服务端自动装配：
+  - 复用宿主应用中的 `AegisIdService`，不创建额外权威状态；
+  - 默认关闭，显式开启后要求配置非空 Token；
+  - 通过 `SmartLifecycle` 管理启动与优雅停机；
+  - Token 拦截器使用常量时间比较，失败返回 `UNAUTHENTICATED`。
+- 客户端自动装配：
+  - 支持真实 `target` 与 `in-process-name` 两种模式；
+  - 支持单次调用 Deadline、最大消息体和明文开关；
+  - 显式开启 gRPC 时优先于 HTTP REMOTE 客户端装配；
+  - 宿主自定义 `ManagedChannel` 或 `AegisIdClient` Bean 时优先复用宿主 Bean。
+- 协议语义：
+  - `sceneId` / `slotId` 非法返回 `INVALID_ARGUMENT`；
+  - `AegisIdException` 映射为 `FAILED_PRECONDITION`；
+  - 服务内部错误映射为 `INTERNAL`；
+  - ID 以字符串返回，避免 64 位精度丢失；
+  - gRPC `nextId` 不是幂等接口，客户端不自动重试。
+- gRPC 依赖统一使用 1.58.0，并通过 `grpc-bom` 与显式传递依赖钉版，
+  避免 Boot 4 将 `grpc-api` / `grpc-core` 提升到 1.84 导致二进制不匹配。
+
 ### JVM 本地服务
 
 - `LayeredAegisIdService` 组合 DB authority、Redis allocator 和本地双缓冲。
@@ -307,6 +330,7 @@
 | registry-api | 8 个测试通过 |
 | server | 8 个测试通过 |
 | client | 19 个测试通过 |
+| grpc | 7 个测试通过 |
 | admin | 26 个测试通过 |
 | example | 编译通过 |
 
@@ -416,7 +440,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 以下能力仍未实现：
 
 - REMOTE 客户端 SDK；
-- gRPC 数据面；
+- gRPC TLS / mTLS 生产加固；
 - 自研注册中心适配模块；
 - Nacos / Eureka / Consul 等第三方注册中心适配；
 - 注册中心断连、实例摘除和服务优雅下线的完整演练。

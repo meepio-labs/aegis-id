@@ -1,0 +1,2 @@
+com.meepio.middleware.aegis.id.grpc.server.AegisIdGrpcServerAutoConfiguration
+com.meepio.middleware.aegis.id.grpc.client.AegisIdGrpcClientAutoConfiguration

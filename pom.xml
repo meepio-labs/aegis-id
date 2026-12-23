@@ -42,6 +42,10 @@
         <lettuce.version>6.5.5.RELEASE</lettuce.version>
         <redisson.version>3.27.2</redisson.version>
         <mockito.version>4.11.0</mockito.version>
+        <!-- gRPC / Protobuf 使用仍在 Java 8 兼容线上的稳定版本。 -->
+        <grpc.version>1.58.0</grpc.version>
+        <protobuf.version>3.24.4</protobuf.version>
+        <javax.annotation.version>1.3.2</javax.annotation.version>
         <!--
             默认构建目录仍使用 Maven 标准的 target/。boot-3 / boot-4 profile
             会覆盖为独立目录，避免在同一台机器上切换 Spring 大版本后复用
@@ -72,6 +76,7 @@
         <module>aegis-id-registry-api</module>
         <module>aegis-id-server</module>
         <module>aegis-id-client</module>
+        <module>aegis-id-grpc</module>
         <module>aegis-id-admin</module>
         <module>aegis-id-example</module>
     </modules>
@@ -91,6 +96,51 @@
                 <version>${spring-framework.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <!--
+                gRPC 统一 BOM。
+
+                Spring Boot 4 的依赖管理可能把 grpc-api / grpc-core 等传递依赖
+                提升到与本项目不一致的新版本，导致 grpc-stub 1.58 和
+                grpc-core 1.84 在编译期出现二进制不匹配。这里显式引入同版本
+                grpc-bom，确保所有 gRPC 组件使用统一的 1.58.0。
+            -->
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>${grpc.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!--
+                Spring Boot 4 的 BOM 会直接管理 grpc-api / grpc-core 等传递依赖。
+                为避免 grpc-stub 1.58 与 grpc-core 1.84 混用，这里显式钉住
+                这些传递依赖，优先级高于 Spring Boot 4 中的默认版本。
+            -->
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-api</artifactId>
+                <version>${grpc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-core</artifactId>
+                <version>${grpc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-context</artifactId>
+                <version>${grpc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-protobuf-lite</artifactId>
+                <version>${grpc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-util</artifactId>
+                <version>${grpc.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.mybatis</groupId>
@@ -128,6 +178,37 @@
                 <artifactId>mockito-core</artifactId>
                 <version>${mockito.version}</version>
                 <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-netty-shaded</artifactId>
+                <version>${grpc.version}</version>
+                <scope>runtime</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-protobuf</artifactId>
+                <version>${grpc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-stub</artifactId>
+                <version>${grpc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-inprocess</artifactId>
+                <version>${grpc.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>${protobuf.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>javax.annotation</groupId>
+                <artifactId>javax.annotation-api</artifactId>
+                <version>${javax.annotation.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
