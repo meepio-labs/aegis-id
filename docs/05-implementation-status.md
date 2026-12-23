@@ -166,6 +166,19 @@
 - `ReconciliationMetrics` 提供执行结果、差异级别和耗时指标 SPI。
 - `ScheduledReconciliationService` 提供幂等 start / stop 和固定延迟调度，
   不拥有线程池生命周期。
+- `BusinessIdSampleReader` 业务样本 SPI：
+  - 由宿主应用实现，负责从业务库或旁路只读数据源读取样本；
+  - 返回数据必须有限、有序且非 null，`sourceName` 用于标识采样来源；
+  - 平台不感知业务表结构，也不修改业务数据。
+- `BusinessIdSampleReconciler` 业务落库抽样对账器：
+  - 校验样本 scene、businessKey、重复 ID 和重复业务键；
+  - `UNIQUE_TREND` 场景解码 slot / sequence，校验槽、场景起点、
+    `authorized_end`、range 授权、range 状态和 alloc 观测；
+  - `STRICT_CONTIGUOUS` 场景校验 slot=0、场景起点和严格序列 currentSeq；
+  - `sampleLimit` 固定为 1～10000，reader 返回超过请求上限时直接失败；
+  - 全流程只读，不自动冻结槽或提升 epoch；
+  - 当前实时报告通过管理 API 返回并写入操作审计，尚未写入
+    `ReconciliationReportStore` 历史。
 
 ### Spring / Boot
 
@@ -245,6 +258,8 @@
 - 创建场景、创建槽、关闭场景。
 - 冻结槽、恢复槽和提升 DB_ONLY。
 - 单槽只读对账；未装配 `SegmentReconciler` 时返回 503，不伪造健康报告。
+- 业务落库 ID 抽样对账；宿主提供 `BusinessIdSampleReader` 时自动装配，
+  未提供 reconciler 时返回 503。
 - 查询最近对账执行记录，支持 `limit / sceneId / slotId / status` 过滤。
 - 按 `reportId` 查询单次执行记录和差异明细。
 - 查询接口把底层 null 结果映射为 404。
@@ -321,17 +336,17 @@
 
 | 模块 | 结果 |
 | --- | --- |
-| core | 29 个测试通过 |
-| mybatis | 19 个 H2 集成测试通过（含严格连号事务语义和场景 / 槽查询） |
+| core | 37 个测试通过（含业务 ID 抽样对账） |
+| mybatis | 22 个 H2 集成测试通过（含严格连号事务语义、场景 / 槽查询和报告持久化） |
 | redis | 6 个测试通过（含 Socket + RESP 协议测试） |
 | spring | 编译通过 |
-| spring-boot-starter | 7 个自动装配测试通过 |
+| spring-boot-starter | 8 个自动装配测试通过 |
 | drill | 6 个协议故障演练通过 |
 | registry-api | 8 个测试通过 |
 | server | 8 个测试通过 |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
-| admin | 26 个测试通过 |
+| admin | 30 个测试通过 |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -414,7 +429,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 已实现，并补充了执行记录、结果 / 差异 / 耗时指标和管理 API 查询。尚未实现：
 
 - 管理后台的对账报告页面；
-- 业务落库 ID 抽样对账；
+- 业务抽样对账报告的持久化和独立检索；
 - 重复、跳号、停滞和恢复延迟报表；
 - 自动把 CRITICAL 转换成冻结动作的审批流。
 

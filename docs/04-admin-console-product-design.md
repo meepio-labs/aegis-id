@@ -559,6 +559,20 @@ JVM 观测值
 - 差异说明
 - 建议处置
 
+### 7.6.3 平台 vs 业务抽样对账
+
+平台不直接连接业务库，宿主应用需要提供 `BusinessIdSampleReader` SPI：
+按稳定顺序从业务库或旁路只读数据源读取有限样本。管理端调用
+`POST /api/business-reconciliations`，传入 scene、抽样数量和操作原因；
+平台校验样本是否能被场景、槽、授权边界、range 授权和 alloc 观测解释。
+
+当前实现边界：
+
+- 只提供 API，尚未提供页面；
+- 对账动作只读，发现 CRITICAL 不自动冻结槽或提升 epoch；
+- 实时报告直接返回给调用方，操作审计记录触发者与结果；
+- 业务抽样报告尚未写入 `ReconciliationReportStore` 历史表。
+
 ## 7.7 审计中心
 
 ### 7.7.1 操作审计列表
@@ -822,6 +836,7 @@ GET    /api/incidents/{incidentId}
 GET    /api/reconciliations
 POST   /api/reconciliations
 GET    /api/reconciliations/{reportId}
+POST   /api/business-reconciliations
 
 GET    /api/audits/operations
 GET    /api/audits/operations/{operationId}
@@ -832,6 +847,11 @@ POST   /api/audits/exports
 `reportId`、执行状态、耗时、差异数量和结构化差异写入执行记录。`GET` 两个
 接口用于查询最近执行历史和单次详情。`MYBATIS_REDIS` 后端默认写入 DB
 持久化存储；`MEMORY` 后端使用进程内环形缓冲，仅用于最小演示和测试。
+
+`POST /api/business-reconciliations` 是平台 vs 业务落库的只读抽样对账接口。
+它要求宿主提供 `BusinessIdSampleReader`，请求必须包含 `sceneId`、
+`sampleLimit` 和 `reason`。该接口当前只返回实时报告并写入操作审计，不写入
+对账执行历史，也不自动触发任何恢复动作。
 
 场景、槽和严格连号查询的当前实现说明：
 

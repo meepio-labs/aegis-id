@@ -2,6 +2,7 @@ package com.meepio.middleware.aegis.id.admin.web;
 
 import com.meepio.middleware.aegis.id.admin.api.AdminOperationRequest;
 import com.meepio.middleware.aegis.id.admin.api.AdminOperationResponse;
+import com.meepio.middleware.aegis.id.admin.api.BusinessReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.CloseSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSlotRequest;
@@ -34,6 +35,8 @@ import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionStat
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReport;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReconciler;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReport;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -97,6 +100,15 @@ public final class AegisIdAdminController {
      * 503，而不是返回一个看似正常的空状态。</p>
      */
     private final StrictContiguousIdService strictContiguousIdService;
+
+    /**
+     * 业务 ID 采样对账器。
+     *
+     * <p>可为 null：该能力依赖宿主提供 {@code BusinessIdSampleReader}，
+     * 平台默认不知道业务表结构。为 null 时业务对账端点返回 503，而不是
+     * 返回一个没有采样的假健康报告。</p>
+     */
+    private final BusinessIdSampleReconciler businessIdSampleReconciler;
 
     public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
                                   AdminTokenVerifier tokenVerifier,
@@ -166,6 +178,31 @@ public final class AegisIdAdminController {
                                   AdminSecurityManager securityManager,
                                   StrictContiguousIdService strictContiguousIdService,
                                   AdminAuditRecorder auditRecorder) {
+        this(service, reconciler, reportStore, securityManager,
+                strictContiguousIdService, null, auditRecorder);
+    }
+
+    /**
+     * 创建完整控制面控制器。
+     *
+     * <p>这是当前推荐的装配入口。可选组件允许为空，但对应端点必须显式
+     * 返回 503，让“能力未装配”在调用时可见，而不是启动时阻断宿主应用。</p>
+     *
+     * @param service 发号服务
+     * @param reconciler 单槽只读对账器，可为 null
+     * @param reportStore 单槽对账报告存储，可为 null
+     * @param securityManager 安全管理器，负责认证和授权
+     * @param strictContiguousIdService 严格连号独立服务，可为 null
+     * @param businessIdSampleReconciler 业务 ID 采样对账器，可为 null
+     * @param auditRecorder 控制操作审计
+     */
+    public AegisIdAdminController(AegisIdService service,
+                                  SegmentReconciler reconciler,
+                                  ReconciliationReportStore reportStore,
+                                  AdminSecurityManager securityManager,
+                                  StrictContiguousIdService strictContiguousIdService,
+                                  BusinessIdSampleReconciler businessIdSampleReconciler,
+                                  AdminAuditRecorder auditRecorder) {
         if (service == null) {
             throw new IllegalArgumentException("service must not be null");
         }
@@ -181,6 +218,7 @@ public final class AegisIdAdminController {
         this.securityManager = securityManager;
         this.auditRecorder = auditRecorder;
         this.strictContiguousIdService = strictContiguousIdService;
+        this.businessIdSampleReconciler = businessIdSampleReconciler;
     }
 
     /**
@@ -478,6 +516,44 @@ public final class AegisIdAdminController {
                         recordReconciliationReport(report, startedAtMillis,
                                 finishedAtMillis);
                         return report;
+                    }
+                });
+    }
+
+    /**
+     * 手动触发业务 ID 采样对账。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>认证并检查 RECONCILIATION_EXECUTE；</li>
+     *   <li>校验 sceneId 与 sampleLimit，避免误扫业务库；</li>
+     *   <li>检查宿主是否提供 BusinessIdSampleReader；未提供时返回 503；</li>
+     *   <li>读取业务样本并逐条解释 slot、sequence、range、alloc 状态；</li>
+     *   <li>返回结构化报告并写管理审计。</li>
+     * </ol>
+     *
+     * <p>该操作保持只读。即使报告存在 CRITICAL，平台也不会自动冻结槽或
+     * 提升 epoch；这些是更高风险的控制面动作，必须由值班另行确认执行。</p>
+     */
+    @PostMapping("/business-reconciliations")
+    public AdminOperationResponse<BusinessIdSampleReport> reconcileBusinessSamples(
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody BusinessReconcileRequest request) {
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.RECONCILIATION_EXECUTE,
+                request.getSceneId(), null, request);
+        request.validate();
+        if (businessIdSampleReconciler == null) {
+            throw new AdminReconciliationUnavailableException(
+                    "BusinessIdSampleReconciler is not configured; "
+                    + "provide a BusinessIdSampleReader bean");
+        }
+        return execute("BUSINESS_RECONCILE", request.getSceneId(), null,
+                request, principal, new AdminAction<BusinessIdSampleReport>() {
+                    @Override
+                    public BusinessIdSampleReport run() {
+                        return businessIdSampleReconciler.reconcile(
+                                request.getSceneId(), request.getSampleLimit());
                     }
                 });
     }
