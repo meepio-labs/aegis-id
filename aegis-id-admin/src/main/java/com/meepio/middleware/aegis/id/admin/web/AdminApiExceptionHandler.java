@@ -57,14 +57,18 @@ public final class AdminApiExceptionHandler {
     public ResponseEntity<ErrorResponse> aegisError(AegisIdException ex) {
         String message = ex.getMessage() == null ? "" : ex.getMessage();
         if (message.contains("not found")) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+            // Spring 5 使用 status(HttpStatus)，Spring 6/7 使用 status(HttpStatusCode)。
+            // 两者的字节码方法签名不同；status(int) 在 5/6/7 均存在，可保证
+            // Java 8 编译产物在 Boot 2/3/4 下使用同一份二进制兼容调用。
+            return ResponseEntity.status(HttpStatus.NOT_FOUND.value())
                     .body(new ErrorResponse("NOT_FOUND", message));
         }
         if (isConflict(message)) {
-            return ResponseEntity.status(HttpStatus.CONFLICT)
+            // 同上：用 int 状态码规避跨 Spring 大版本的方法签名变化。
+            return ResponseEntity.status(HttpStatus.CONFLICT.value())
                     .body(new ErrorResponse("CONFLICT", message));
         }
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR.value())
                 .body(new ErrorResponse("AEGIS_ID_ERROR", message));
     }
 
