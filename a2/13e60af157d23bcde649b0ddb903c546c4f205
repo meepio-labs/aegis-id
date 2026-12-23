@@ -1,0 +1,264 @@
+.gitignore
+  h_d81984b2cbd546 1-7
+README.md
+  h_d81984b2cbd546 1-248
+aegis-id-admin/pom.xml
+  h_d81984b2cbd546 1-73
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/AdminOperationRequest.java
+  h_d81984b2cbd546 1-59
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/AdminOperationResponse.java
+  h_d81984b2cbd546 1-37
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/CloseSceneRequest.java
+  h_d81984b2cbd546 1-37
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/CreateSceneRequest.java
+  h_d81984b2cbd546 1-100
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/CreateSlotRequest.java
+  h_d81984b2cbd546 1-85
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/ErrorResponse.java
+  h_d81984b2cbd546 1-24
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/FreezeSlotRequest.java
+  h_d81984b2cbd546 1-14
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/PromoteDbOnlyRequest.java
+  h_d81984b2cbd546 1-87
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/ReconcileRequest.java
+  h_d81984b2cbd546 1-42
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/ResumeSlotRequest.java
+  h_d81984b2cbd546 1-37
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/audit/AdminAuditRecord.java
+  h_d81984b2cbd546 1-102
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/audit/AdminAuditRecorder.java
+  h_d81984b2cbd546 1-26
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/audit/AdminAuditStatus.java
+  h_d81984b2cbd546 1-11
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/audit/InMemoryAdminAuditRecorder.java
+  h_d81984b2cbd546 1-79
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/boot/AdminConsoleProperties.java
+  h_d81984b2cbd546 1-86
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/boot/AdminTokenVerifier.java
+  h_d81984b2cbd546 1-38
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/boot/AegisIdAdminAutoConfiguration.java
+  h_d81984b2cbd546 1-97
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/web/AdminApiExceptionHandler.java
+  h_d81984b2cbd546 1-88
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/web/AdminAuthenticationException.java
+  h_d81984b2cbd546 1-10
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/web/AdminReconciliationUnavailableException.java
+  h_d81984b2cbd546 1-10
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/web/AegisIdAdminController.java
+  h_d81984b2cbd546 1-401
+aegis-id-admin/src/main/resources/META-INF/spring.factories
+  h_d81984b2cbd546 1-2
+aegis-id-admin/src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
+  h_d81984b2cbd546 1
+aegis-id-admin/src/test/java/com/meepio/middleware/aegis/id/admin/boot/AegisIdAdminAutoConfigurationTest.java
+  h_d81984b2cbd546 1-108
+aegis-id-admin/src/test/java/com/meepio/middleware/aegis/id/admin/web/AegisIdAdminControllerTest.java
+  h_d81984b2cbd546 1-296
+aegis-id-core/pom.xml
+  h_d81984b2cbd546 1-22
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/AegisIdException.java
+  h_d81984b2cbd546 1-14
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/AegisIdService.java
+  h_d81984b2cbd546 1-100
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/authority/AegisIdAuthority.java
+  h_d81984b2cbd546 1-75
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/config/AegisIdBackend.java
+  h_d81984b2cbd546 1-15
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/config/AegisIdSettings.java
+  h_d81984b2cbd546 1-77
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/AllocationIntent.java
+  h_d81984b2cbd546 1-117
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/AllocationIntentStatus.java
+  h_d81984b2cbd546 1-18
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/AllocationIntentStore.java
+  h_d81984b2cbd546 1-14
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/FileAllocationIntentStore.java
+  h_d81984b2cbd546 1-200
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/FileRangeAuthorizationIntentStore.java
+  h_d81984b2cbd546 1-191
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/InMemoryAllocationIntentStore.java
+  h_d81984b2cbd546 1-33
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/InMemoryRangeAuthorizationIntentStore.java
+  h_d81984b2cbd546 1-35
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/RangeAuthorizationIntent.java
+  h_d81984b2cbd546 1-130
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/RangeAuthorizationIntentStatus.java
+  h_d81984b2cbd546 1-18
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/intent/RangeAuthorizationIntentStore.java
+  h_d81984b2cbd546 1-19
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/layout/IdLayout.java
+  h_d81984b2cbd546 1-82
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/layout/IdMode.java
+  h_d81984b2cbd546 1-15
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/AllocObservation.java
+  h_d81984b2cbd546 1-91
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/AllocStatus.java
+  h_d81984b2cbd546 1-16
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/RangeGrant.java
+  h_d81984b2cbd546 1-78
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/RangeGrantStatus.java
+  h_d81984b2cbd546 1-24
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/Scene.java
+  h_d81984b2cbd546 1-57
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/SceneStatus.java
+  h_d81984b2cbd546 1-15
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/Segment.java
+  h_d81984b2cbd546 1-61
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/SegmentState.java
+  h_d81984b2cbd546 1-71
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/SlotRuntimeState.java
+  h_d81984b2cbd546 1-18
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/model/SlotState.java
+  h_d81984b2cbd546 1-79
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/LoggingReconciliationAlertListener.java
+  h_d81984b2cbd546 1-41
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/ReconciliationAlertListener.java
+  h_d81984b2cbd546 1-20
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/ReconciliationIssue.java
+  h_d81984b2cbd546 1-49
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/ReconciliationJob.java
+  h_d81984b2cbd546 1-46
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/ReconciliationReport.java
+  h_d81984b2cbd546 1-61
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/ReconciliationSeverity.java
+  h_d81984b2cbd546 1-16
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/ReconciliationTarget.java
+  h_d81984b2cbd546 1-29
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/ScheduledReconciliationService.java
+  h_d81984b2cbd546 1-66
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/reconcile/SegmentReconciler.java
+  h_d81984b2cbd546 1-316
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/segment/AtomicSegmentStore.java
+  h_d81984b2cbd546 1-28
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/segment/DefaultSegmentAllocator.java
+  h_d81984b2cbd546 1-39
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/segment/InMemoryAtomicSegmentStore.java
+  h_d81984b2cbd546 1-174
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/segment/InstallSegmentCommand.java
+  h_d81984b2cbd546 1-75
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/segment/SegmentAllocator.java
+  h_d81984b2cbd546 1-18
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/service/InMemoryAegisIdService.java
+  h_d81984b2cbd546 1-428
+aegis-id-core/src/main/java/com/meepio/middleware/aegis/id/core/service/LayeredAegisIdService.java
+  h_d81984b2cbd546 1-584
+aegis-id-core/src/test/java/com/meepio/middleware/aegis/id/core/intent/FileAllocationIntentStoreTest.java
+  h_d81984b2cbd546 1-35
+aegis-id-core/src/test/java/com/meepio/middleware/aegis/id/core/intent/FileRangeAuthorizationIntentStoreTest.java
+  h_d81984b2cbd546 1-37
+aegis-id-core/src/test/java/com/meepio/middleware/aegis/id/core/layout/IdLayoutTest.java
+  h_d81984b2cbd546 1-26
+aegis-id-core/src/test/java/com/meepio/middleware/aegis/id/core/reconcile/SegmentReconcilerTest.java
+  h_d81984b2cbd546 1-427
+aegis-id-core/src/test/java/com/meepio/middleware/aegis/id/core/segment/InMemoryAtomicSegmentStoreTest.java
+  h_d81984b2cbd546 1-109
+aegis-id-core/src/test/java/com/meepio/middleware/aegis/id/core/service/InMemoryAegisIdServiceTest.java
+  h_d81984b2cbd546 1-147
+aegis-id-core/src/test/java/com/meepio/middleware/aegis/id/core/service/LayeredAegisIdServiceTest.java
+  h_d81984b2cbd546 1-331
+aegis-id-example/pom.xml
+  h_d81984b2cbd546 1-33
+aegis-id-example/src/main/java/com/meepio/middleware/aegis/id/example/AegisIdExampleApplication.java
+  h_d81984b2cbd546 1-19
+aegis-id-example/src/main/java/com/meepio/middleware/aegis/id/example/IdController.java
+  h_d81984b2cbd546 1-66
+aegis-id-example/src/main/resources/application.yml
+  h_d81984b2cbd546 1-10
+aegis-id-mybatis/pom.xml
+  h_d81984b2cbd546 1-62
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/MyBatisAegisIdAuthority.java
+  h_d81984b2cbd546 1-807
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/entity/AllocObservationEntity.java
+  h_d81984b2cbd546 1-128
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/entity/ControlOperationEntity.java
+  h_d81984b2cbd546 1-112
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/entity/RangeGrantEntity.java
+  h_d81984b2cbd546 1-123
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/entity/RouteEntity.java
+  h_d81984b2cbd546 1-82
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/entity/SceneEntity.java
+  h_d81984b2cbd546 1-93
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/entity/SlotStateEntity.java
+  h_d81984b2cbd546 1-113
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/mapper/AllocObservationMapper.java
+  h_d81984b2cbd546 1-47
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/mapper/ControlOperationMapper.java
+  h_d81984b2cbd546 1-20
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/mapper/RangeGrantMapper.java
+  h_d81984b2cbd546 1-63
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/mapper/RouteMapper.java
+  h_d81984b2cbd546 1-36
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/mapper/SceneMapper.java
+  h_d81984b2cbd546 1-49
+aegis-id-mybatis/src/main/java/com/meepio/middleware/aegis/id/mybatis/mapper/SlotStateMapper.java
+  h_d81984b2cbd546 1-97
+aegis-id-mybatis/src/main/resources/schema-h2.sql
+  h_d81984b2cbd546 1-76
+aegis-id-mybatis/src/main/resources/schema-mysql.sql
+  h_d81984b2cbd546 1-91
+aegis-id-mybatis/src/test/java/com/meepio/middleware/aegis/id/mybatis/MyBatisAegisIdAuthorityTest.java
+  h_d81984b2cbd546 1-272
+aegis-id-redis/pom.xml
+  h_d81984b2cbd546 1-26
+aegis-id-redis/src/main/java/com/meepio/middleware/aegis/id/redis/InMemoryRedisScriptExecutor.java
+  h_d81984b2cbd546 1-99
+aegis-id-redis/src/main/java/com/meepio/middleware/aegis/id/redis/RedisKeys.java
+  h_d81984b2cbd546 1-27
+aegis-id-redis/src/main/java/com/meepio/middleware/aegis/id/redis/RedisScriptExecutor.java
+  h_d81984b2cbd546 1-8
+aegis-id-redis/src/main/java/com/meepio/middleware/aegis/id/redis/RedisScripts.java
+  h_d81984b2cbd546 1-259
+aegis-id-redis/src/main/java/com/meepio/middleware/aegis/id/redis/RedisSegmentStore.java
+  h_d81984b2cbd546 1-156
+aegis-id-redis/src/main/java/com/meepio/middleware/aegis/id/redis/SocketRedisScriptExecutor.java
+  h_d81984b2cbd546 1-271
+aegis-id-redis/src/test/java/com/meepio/middleware/aegis/id/redis/RedisSegmentStoreTest.java
+  h_d81984b2cbd546 1-91
+aegis-id-redis/src/test/java/com/meepio/middleware/aegis/id/redis/SocketRedisScriptExecutorTest.java
+  h_d81984b2cbd546 1-174
+aegis-id-spring-boot-starter/pom.xml
+  h_d81984b2cbd546 1-75
+aegis-id-spring-boot-starter/src/main/java/com/meepio/middleware/aegis/id/boot/AegisIdAutoConfiguration.java
+  h_d81984b2cbd546 1-150
+aegis-id-spring-boot-starter/src/main/java/com/meepio/middleware/aegis/id/boot/AegisIdProperties.java
+  h_d81984b2cbd546 1-222
+aegis-id-spring-boot-starter/src/main/resources/META-INF/spring.factories
+  h_d81984b2cbd546 1-2
+aegis-id-spring-boot-starter/src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
+  h_d81984b2cbd546 1
+aegis-id-spring-boot-starter/src/test/java/com/meepio/middleware/aegis/id/boot/AegisIdAutoConfigurationTest.java
+  h_d81984b2cbd546 1-231
+aegis-id-spring/pom.xml
+  h_d81984b2cbd546 1-27
+aegis-id-spring/src/main/java/com/meepio/middleware/aegis/id/spring/AegisIdConfiguration.java
+  h_d81984b2cbd546 1-63
+docs/00-technical-design.md
+  h_d81984b2cbd546 1-775
+docs/01-mode-and-id-contract.md
+  h_d81984b2cbd546 1-201
+docs/02-state-machine-and-failure-runbook.md
+  h_d81984b2cbd546 1-351
+docs/03-core-tables.md
+  h_d81984b2cbd546 1-227
+docs/04-admin-console-product-design.md
+  h_d81984b2cbd546 1-936
+docs/05-implementation-status.md
+  h_d81984b2cbd546 1-280
+docs/06-service-form-and-registry-adaptation.md
+  h_d81984b2cbd546 1-337
+docs/assets/id-platform-architecture.svg
+  h_d81984b2cbd546 1-53
+pom.xml
+  h_d81984b2cbd546 1-150
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a213e60af157d23bcde649b0ddb903c546c4f205",
+  "prompts": {},
+  "humans": {
+    "h_d81984b2cbd546": {
+      "author": "linzixiang.6 <linzixiang.6@jd.com>"
+    }
+  }
+}
