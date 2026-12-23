@@ -106,7 +106,7 @@ Aegis ID 区分两种服务形态：
 | 形态 | 状态 | 说明 |
 |---|---|---|
 | `LOCAL` | 已实现 | SDK 内嵌在业务应用中，本地双缓冲发号，多业务实例自然水平扩展 |
-| `REMOTE` | 仅预留 | 未来由独立 `aegis-id-server` 对外提供 HTTP / gRPC，适合多语言和统一治理 |
+| `REMOTE` | 最小实现 | 已提供独立 HTTP / gRPC 数据面，适合多语言和统一治理 |
 
 注册中心只属于 `REMOTE` 服务发现的外围能力，不参与 ID 唯一性协议：
 
@@ -124,6 +124,7 @@ REMOTE：
 - 注册中心不可用不能触发 DB_ONLY、epoch 提升或路由切换；
 - `LOCAL` 模式下已进入 JVM 双缓冲的号段不因注册中心故障停止；
 - 自研注册中心适配未来放在 `aegis-id-registry-api` 和独立 adapter 模块，不进入 core；
+- `aegis-id-grpc` 是独立可选模块，不改变 DB / Redis / JVM 的唯一性协议；
 - 具体边界见[服务形态与注册中心适配设计](./06-service-form-and-registry-adaptation.md)。
 
 ### 5.3 正常路径
@@ -757,7 +758,7 @@ trace_id
 - 容量治理与配额。
 - 多机房与高可用演练。
 - SDK 多语言支持。
-- `REMOTE` 独立服务形态与自研注册中心适配。
+- `REMOTE` 独立服务形态中的 gRPC TLS / mTLS 生产加固与自研注册中心适配。
 
 ## 20. 决策记录
 
@@ -773,7 +774,7 @@ trace_id
 | 不确定区间 | 废弃或冻结 | 最坏结果是跳号，不是重号 |
 | 严格连号 | 独立模式 | 不与高吞吐预占语义混用 |
 | 注册中心定位 | 仅服务发现 | 不参与唯一性、epoch、route_version 或授权权威 |
-| 服务形态 | 当前 LOCAL，REMOTE 预留 | 避免 SDK 被中心化服务形态和注册中心耦合 |
+| 服务形态 | 当前 LOCAL，REMOTE 提供 HTTP / gRPC 最小数据面 | 避免 SDK 被中心化服务形态和注册中心耦合 |
 
 ## 21. 未决事项
 

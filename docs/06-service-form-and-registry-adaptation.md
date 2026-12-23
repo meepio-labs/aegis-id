@@ -2,9 +2,9 @@
 
 本文冻结 Aegis ID 的服务形态边界，以及接入自研注册中心时的适配边界。
 
-当前版本实现 `LOCAL` 内嵌 SDK 形态和最小 `REMOTE` HTTP 数据面，并提供注册中心
-中性 SPI。注册中心只影响服务发现，不影响 ID 唯一性；core、DB 权威实现和 Redis
-拆段实现不引入注册中心概念。
+当前版本实现 `LOCAL` 内嵌 SDK 形态、最小 `REMOTE` HTTP 数据面和可选 gRPC
+数据面，并提供注册中心中性 SPI。注册中心只影响服务发现，不影响 ID 唯一性；
+core、DB 权威实现和 Redis 拆段实现不引入注册中心概念。
 
 ## 1. 设计结论
 
@@ -17,7 +17,7 @@
 | 当前是否预留接口边界 | 已实现 |
 | 适配代码放在哪里 | 独立模块，不进入 core |
 | route_version 是否来自注册中心 | 不来自 |
-| 当前可用服务形态 | `LOCAL` SDK 内嵌、最小 `REMOTE` HTTP 数据面 |
+| 当前可用服务形态 | `LOCAL` SDK 内嵌、最小 `REMOTE` HTTP / gRPC 数据面 |
 
 核心判断：
 
@@ -59,7 +59,7 @@ DB 授权 + Redis 拆段 + JVM 本地缓冲
 
 ### 2.2 REMOTE：独立服务模式
 
-当前已提供最小 HTTP 数据面，用于多语言业务和统一平台治理。
+当前已提供最小 HTTP 数据面和可选 gRPC 数据面，用于多语言业务和统一平台治理。
 
 ```text
 业务服务 A ─┐
@@ -77,15 +77,15 @@ DB 授权 + Redis 拆段 + JVM 本地缓冲
 
 特点：
 
-- 业务方通过 HTTP 调用统一发号服务，gRPC 仍是后续扩展；
+- 业务方可通过 HTTP 或 gRPC 调用统一发号服务；
 - 适合非 JVM 语言、统一鉴权、统一配额和统一观测；
 - 发号服务实例自身无权威状态，可以多实例水平扩容；
 - 每个发号服务实例内部仍使用 JVM 双缓冲；
 - 服务不可用时调用方发号失败，这是 REMOTE 模式的可用性代价。
 
 `REMOTE` 模式不改变唯一性协议，只改变调用边界。当前已提供 `aegis-id-server`
-最小 REST 数据面、注册生命周期和 `aegis-id-client` HTTP 客户端 SDK；gRPC、
-真实注册中心适配和完整探活 / 摘除演练仍在后续批次实现。
+最小 REST 数据面、`aegis-id-client` HTTP 客户端 SDK，以及 `aegis-id-grpc`
+可选 gRPC 数据面；真实注册中心适配和完整探活 / 摘除演练仍在后续批次实现。
 
 ## 3. 模块边界
 
@@ -98,6 +98,7 @@ DB 授权 + Redis 拆段 + JVM 本地缓冲
 | `aegis-id-registry-nacos` | 可选 Nacos 适配实现 |
 | `aegis-id-server` | 独立数据面服务，当前提供最小 REST API |
 | `aegis-id-client` | REMOTE 业务客户端 SDK，当前提供 HTTP 取号和安全重试 |
+| `aegis-id-grpc` | 可选 gRPC 数据面模块，提供 proto、服务端和客户端自动装配 |
 
 模块依赖方向必须保持：
 
