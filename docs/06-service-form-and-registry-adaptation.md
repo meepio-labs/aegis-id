@@ -83,9 +83,9 @@ DB 授权 + Redis 拆段 + JVM 本地缓冲
 - 每个发号服务实例内部仍使用 JVM 双缓冲；
 - 服务不可用时调用方发号失败，这是 REMOTE 模式的可用性代价。
 
-`REMOTE` 模式不改变唯一性协议，只改变调用边界。当前 `aegis-id-server` 只提供
-最小 REST 数据面和注册生命周期，尚未提供客户端 SDK、gRPC、真实注册中心适配和
-完整探活 / 摘除演练。
+`REMOTE` 模式不改变唯一性协议，只改变调用边界。当前已提供 `aegis-id-server`
+最小 REST 数据面、注册生命周期和 `aegis-id-client` HTTP 客户端 SDK；gRPC、
+真实注册中心适配和完整探活 / 摘除演练仍在后续批次实现。
 
 ## 3. 模块边界
 
@@ -97,6 +97,7 @@ DB 授权 + Redis 拆段 + JVM 本地缓冲
 | `aegis-id-registry-meep` | 未来自研注册中心适配实现 |
 | `aegis-id-registry-nacos` | 可选 Nacos 适配实现 |
 | `aegis-id-server` | 独立数据面服务，当前提供最小 REST API |
+| `aegis-id-client` | REMOTE 业务客户端 SDK，当前提供 HTTP 取号和安全重试 |
 
 模块依赖方向必须保持：
 
@@ -112,6 +113,7 @@ aegis-id-registry-api
 aegis-id-registry-meep
 
 aegis-id-server ──依赖──→ aegis-id-registry-api
+aegis-id-client ──依赖──→ aegis-id-registry-api
 ```
 
 禁止以下依赖：
@@ -245,23 +247,26 @@ aegis:
 `aegis.id.server.enabled` 默认关闭；开启时必须配置非空 token。注册生命周期默认
 关闭，只有宿主应用提供 `ServiceRegistryClient` Bean 并显式开启时才注册实例。
 
-未来 REMOTE 客户端可以使用以下配置形态：
+REMOTE 客户端已支持以下配置形态：
 
 ```yaml
 aegis:
   id:
     client:
-      mode: LOCAL                 # LOCAL / REMOTE，当前只实现 LOCAL
+      mode: REMOTE
       remote:
+        enabled: true
         service-name: aegis-id-server
-        protocol: HTTP            # HTTP / HTTPS / GRPC
-        registry: MEEP            # MEEP / NACOS，可选
-        timeout-millis: 1000
-        retry-times: 1
+        token: change-me
+        connect-timeout-millis: 1000
+        read-timeout-millis: 1000
+        max-attempts: 1
+        max-response-bytes: 65536
+        failure-cooldown-millis: 5000
 ```
 
-当前尚未提供 REMOTE 客户端 SDK，因此不得暴露上述客户端配置项，避免使用者误以为
-客户端能力已经可用。
+当前客户端协议由注册实例元数据中的 `protocol` 决定，支持 HTTP / HTTPS；gRPC
+仍是独立后续能力，不在当前配置项中伪装支持。
 
 配置语义约束：
 
@@ -270,6 +275,13 @@ aegis:
 - `mode` 不允许热切换，必须随业务应用发布变更；
 - `REMOTE` 客户端不能绕过 `aegis-id-server` 直接访问 DB 或 Redis；
 - 注册中心类型可以按环境配置，但不影响 ID 协议。
+
+客户端重试语义是服务化边界的一部分：
+
+- `next-id` 不是幂等接口，默认 `max-attempts=1`；
+- 只有 TCP 连接阶段失败且请求未送达时，才允许换端点重试；
+- 读超时、5xx、鉴权失败、响应解析失败和 scene / slot 不匹配禁止自动重试；
+- 这些失败表示服务端可能已经消耗 ID，调用方自行补偿时必须接受重复风险。
 
 ## 6. 与控制面状态的关系
 
@@ -334,6 +346,8 @@ aegis:
 2. 用内存实现完成 SPI 单元测试；
 3. 新增 `aegis-id-server` 最小 HTTP 服务；
 4. 覆盖 server 自动装配、鉴权、ID 字符串返回和注册生命周期测试。
+5. 新增 `aegis-id-client`，覆盖选点、传输、解析、安全重试和 Boot 2 / 3 / 4
+   自动装配测试。
 
 实现自研注册中心适配前，需要先冻结：
 
@@ -347,10 +361,9 @@ aegis:
 
 后续实现顺序建议：
 
-1. 实现 REMOTE 客户端；
-2. 实现自研注册中心适配；
-3. 增加注册中心断连、实例列表抖动、实例下线、服务重启演练；
-4. 再考虑 gRPC 数据面和 Nacos / Eureka / Consul 等其他适配。
+1. 实现自研注册中心适配；
+2. 增加注册中心断连、实例列表抖动、实例下线、服务重启演练；
+3. 再考虑 gRPC 数据面和 Nacos / Eureka / Consul 等其他适配。
 
 ## 9. 验收标准
 
