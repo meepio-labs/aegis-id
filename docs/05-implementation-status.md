@@ -164,15 +164,40 @@
 
 ### 服务形态
 
-当前只实现 `LOCAL` SDK 内嵌模式：
+当前已实现 `LOCAL` 和最小 `REMOTE` 两种形态：
+
+`LOCAL` SDK 内嵌模式：
 
 - 业务应用引入 starter 后在本地双缓冲发号；
 - 多个业务应用实例可以并发使用同一 scene / slot；
 - SDK 不感知业务应用所接入的注册中心；
 - 注册中心可用性不影响本地已缓冲号段继续发号。
 
-`REMOTE` 独立服务和注册中心适配是设计预留，尚未实现。详细边界见
-[服务形态与注册中心适配设计](./06-service-form-and-registry-adaptation.md)。
+`REMOTE` 最小数据面：
+
+- `aegis-id-server` 复用宿主应用已有 `AegisIdService`，不创建额外权威状态；
+- Boot 2 的 `spring.factories` 与 Boot 3 / 4 的 `AutoConfiguration.imports` 双注册；
+- 默认关闭；`aegis.id.server.enabled=true` 时要求配置非空 token；
+- 提供 `GET /api/v1/scenes/{sceneId}/slots/{slotId}/next-id`；
+- Token 使用常量时间比较，失败返回 401；
+- ID 以字符串返回，避免跨语言 64 位精度丢失；
+- `AegisIdException` 映射为 409，不伪装成通用 500；
+- 注册生命周期由 `SmartLifecycle` 管理，启动注册、停止反注册；
+- 注册失败会向外抛出，避免服务已可发现但注册元数据不可信。
+
+`aegis-id-registry-api`：
+
+- 纯 Java 8，无 Spring 和具体注册中心依赖；
+- `ServiceInstanceInfo` 不可变实例模型，覆盖服务名、实例 ID、地址、协议、版本、
+  region / zone、权重和健康状态；
+- `ServiceRegistryClient` 提供 register / deregister / getInstances SPI；
+- `ServiceEndpointSelector` 提供实例选择和失败标记 SPI；
+- `getInstances` 不返回 null，无实例时抛出统一异常；
+- 内置线程安全内存注册客户端；
+- 内置带失败冷却的轮询选择器；
+- 冷却 Key 使用 `serviceName + "/" + instanceId`，避免跨服务实例冲突。
+
+详细边界见 [服务形态与注册中心适配设计](./06-service-form-and-registry-adaptation.md)。
 
 ## 已验证
 
@@ -185,6 +210,8 @@
 | redis | 6 个测试通过（含 Socket + RESP 协议测试） |
 | spring | 编译通过 |
 | spring-boot-starter | 7 个自动装配测试通过 |
+| registry-api | 8 个测试通过 |
+| server | 8 个测试通过 |
 | admin | 15 个测试通过 |
 | example | 编译通过 |
 
@@ -273,15 +300,16 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 
 ### 服务形态与注册中心适配
 
-`LOCAL` SDK 内嵌模式已实现；以下能力仍是设计预留：
+`LOCAL` SDK 内嵌模式、最小 `REMOTE` HTTP 数据面和注册中心中性 SPI 已实现；
+以下能力仍未实现：
 
-- `REMOTE` 独立 `aegis-id-server`；
-- 中性 `aegis-id-registry-api` SPI；
+- REMOTE 客户端 SDK；
+- gRPC 数据面；
 - 自研注册中心适配模块；
-- REST / gRPC 数据面 API；
+- Nacos / Eureka / Consul 等第三方注册中心适配；
 - 注册中心断连、实例摘除和服务优雅下线的完整演练。
 
-预留原则：
+实现原则：
 
 - 注册中心只影响服务发现，不影响 ID 唯一性；
 - `epoch`、`route_version`、owner 和授权边界仍以 DB 为权威；

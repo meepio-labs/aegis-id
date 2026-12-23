@@ -1,9 +1,10 @@
 # 服务形态与注册中心适配设计
 
-本文冻结 Aegis ID 的服务形态边界，以及未来接入自研注册中心时的预留方案。
+本文冻结 Aegis ID 的服务形态边界，以及接入自研注册中心时的适配边界。
 
-当前版本只实现 `LOCAL` 内嵌 SDK 形态。`REMOTE` 独立服务形态和注册中心适配是设计预留，
-不会在 core、DB 权威实现或 Redis 拆段实现中引入注册中心概念。
+当前版本实现 `LOCAL` 内嵌 SDK 形态和最小 `REMOTE` HTTP 数据面，并提供注册中心
+中性 SPI。注册中心只影响服务发现，不影响 ID 唯一性；core、DB 权威实现和 Redis
+拆段实现不引入注册中心概念。
 
 ## 1. 设计结论
 
@@ -12,12 +13,11 @@
 | Aegis ID 是否依赖注册中心保证唯一性 | 不依赖 |
 | 注册中心影响什么 | 只影响服务发现、实例选择和服务调用 |
 | 注册中心不影响什么 | 授权边界、epoch、route_version、range_id、alloc_id、ID 生成 |
-| 当前是否实现注册中心适配 | 不实现 |
-| 当前是否预留接口边界 | 预留 |
-| 适配代码放在哪里 | 未来独立模块，不进入 core |
+| 当前是否实现注册中心适配 | 已实现中性 SPI 和内存实现 |
+| 当前是否预留接口边界 | 已实现 |
+| 适配代码放在哪里 | 独立模块，不进入 core |
 | route_version 是否来自注册中心 | 不来自 |
-| 当前可用服务形态 | `LOCAL` SDK 内嵌 |
-| 未来预留服务形态 | `REMOTE` 独立发号服务 |
+| 当前可用服务形态 | `LOCAL` SDK 内嵌、最小 `REMOTE` HTTP 数据面 |
 
 核心判断：
 
@@ -59,7 +59,7 @@ DB 授权 + Redis 拆段 + JVM 本地缓冲
 
 ### 2.2 REMOTE：独立服务模式
 
-这是未来预留模式，用于多语言业务和统一平台治理。
+当前已提供最小 HTTP 数据面，用于多语言业务和统一平台治理。
 
 ```text
 业务服务 A ─┐
@@ -77,24 +77,26 @@ DB 授权 + Redis 拆段 + JVM 本地缓冲
 
 特点：
 
-- 业务方通过 HTTP / gRPC 调用统一发号服务；
+- 业务方通过 HTTP 调用统一发号服务，gRPC 仍是后续扩展；
 - 适合非 JVM 语言、统一鉴权、统一配额和统一观测；
 - 发号服务实例自身无权威状态，可以多实例水平扩容；
 - 每个发号服务实例内部仍使用 JVM 双缓冲；
 - 服务不可用时调用方发号失败，这是 REMOTE 模式的可用性代价。
 
-`REMOTE` 模式不改变唯一性协议，只改变调用边界。
+`REMOTE` 模式不改变唯一性协议，只改变调用边界。当前 `aegis-id-server` 只提供
+最小 REST 数据面和注册生命周期，尚未提供客户端 SDK、gRPC、真实注册中心适配和
+完整探活 / 摘除演练。
 
-## 3. 未来模块边界
+## 3. 模块边界
 
-未来需要新增以下模块，而不是修改现有核心模块：
+服务化能力放在独立模块，不修改核心模块：
 
 | 模块 | 职责 |
 |---|---|
 | `aegis-id-registry-api` | 中性服务发现 SPI，不绑定具体注册中心 |
-| `aegis-id-registry-meep` | 自研注册中心适配实现 |
+| `aegis-id-registry-meep` | 未来自研注册中心适配实现 |
 | `aegis-id-registry-nacos` | 可选 Nacos 适配实现 |
-| `aegis-id-server` | 独立数据面服务，对外提供 REST / gRPC |
+| `aegis-id-server` | 独立数据面服务，当前提供最小 REST API |
 
 模块依赖方向必须保持：
 
@@ -128,9 +130,11 @@ aegis-id-registry-api → Spring Cloud / Nacos / Eureka / Consul
 3. 自研注册中心 API 变化时只调整独立适配模块；
 4. LOCAL 和 REMOTE 可以独立演进。
 
-## 4. 中性 SPI 预留
+## 4. 中性 SPI
 
-以下接口是设计预留，当前不落到代码中，避免在注册中心协议未冻结时提前实现。
+以下接口已经落在 `aegis-id-registry-api` 中。该模块是纯 Java 8，不依赖 Spring、
+Spring Cloud、Nacos、Eureka 或 Consul；真实注册中心协议冻结后，只需新增独立
+适配模块实现这些接口。
 
 ### 4.1 服务实例信息
 
@@ -218,7 +222,28 @@ public interface ServiceEndpointSelector {
 - 健康摘除只影响调用路由，不能触发 epoch 提升；
 - 适配器必须支持优雅启动和优雅下线。
 
-## 5. 配置形态预留
+## 5. 配置形态
+
+当前 `aegis-id-server` 支持以下配置：
+
+```yaml
+aegis:
+  id:
+    server:
+      enabled: true
+      token: change-me
+      registry:
+        enabled: true
+        service-name: aegis-id-server
+        instance-id: ""
+        host: 10.0.0.1
+        port: 8080
+        protocol: HTTP
+        version: 1.0.0
+```
+
+`aegis.id.server.enabled` 默认关闭；开启时必须配置非空 token。注册生命周期默认
+关闭，只有宿主应用提供 `ServiceRegistryClient` Bean 并显式开启时才注册实例。
 
 未来 REMOTE 客户端可以使用以下配置形态：
 
@@ -235,7 +260,8 @@ aegis:
         retry-times: 1
 ```
 
-当前版本不得暴露这些可配置项，避免使用者误以为 REMOTE 已可用。
+当前尚未提供 REMOTE 客户端 SDK，因此不得暴露上述客户端配置项，避免使用者误以为
+客户端能力已经可用。
 
 配置语义约束：
 
@@ -300,7 +326,14 @@ aegis:
 → 新入口生效
 ```
 
-## 8. 未来实现清单
+## 8. 后续实现清单
+
+已完成：
+
+1. 新增 `aegis-id-registry-api`；
+2. 用内存实现完成 SPI 单元测试；
+3. 新增 `aegis-id-server` 最小 HTTP 服务；
+4. 覆盖 server 自动装配、鉴权、ID 字符串返回和注册生命周期测试。
 
 实现自研注册中心适配前，需要先冻结：
 
@@ -312,15 +345,12 @@ aegis:
 6. 优雅下线确认语义；
 7. SDK 版本和 Java 8 兼容要求。
 
-实现顺序建议：
+后续实现顺序建议：
 
-1. 新增 `aegis-id-registry-api`；
-2. 用内存实现完成 SPI 单元测试；
-3. 新增 `aegis-id-server` 最小 HTTP 服务；
-4. 实现 REMOTE 客户端；
-5. 实现自研注册中心适配；
-6. 增加注册中心断连、实例列表抖动、实例下线、服务重启演练；
-7. 再考虑 Nacos / Eureka / Consul 等其他适配。
+1. 实现 REMOTE 客户端；
+2. 实现自研注册中心适配；
+3. 增加注册中心断连、实例列表抖动、实例下线、服务重启演练；
+4. 再考虑 gRPC 数据面和 Nacos / Eureka / Consul 等其他适配。
 
 ## 9. 验收标准
 
