@@ -339,6 +339,14 @@ public class AegisIdProperties {
         /** 固定延迟执行间隔，单位毫秒；上一次结束后再等待该时间。 */
         private long periodMillis = 60000L;
 
+        /**
+         * 对账执行记录容量。
+         *
+         * <p>仅影响默认内存实现。到达容量后删除最老记录。生产若需要长期
+         * 审计，应提供数据库或审计平台版 ReconciliationReportStore。</p>
+         */
+        private int reportCapacity = 1000;
+
         /** 显式对账目标；当前版本不自动扫描全部场景。 */
         private List<Target> targets = new ArrayList<Target>();
 
@@ -366,6 +374,14 @@ public class AegisIdProperties {
             this.periodMillis = periodMillis;
         }
 
+        public int getReportCapacity() {
+            return reportCapacity;
+        }
+
+        public void setReportCapacity(int reportCapacity) {
+            this.reportCapacity = reportCapacity;
+        }
+
         public List<Target> getTargets() {
             return targets;
         }
@@ -383,6 +399,10 @@ public class AegisIdProperties {
             if (periodMillis <= 0) {
                 throw new IllegalArgumentException(
                         "aegis.id.reconciliation.period-millis must be positive");
+            }
+            if (reportCapacity <= 0) {
+                throw new IllegalArgumentException(
+                        "aegis.id.reconciliation.report-capacity must be positive");
             }
             if (enabled && targets.isEmpty()) {
                 throw new IllegalArgumentException(

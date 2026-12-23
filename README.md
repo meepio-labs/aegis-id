@@ -154,8 +154,13 @@ aegis:
 | --- | --- |
 | `aegis.id.next.result`，`result=success/error` | 本地 `nextId` 成功 / 失败次数 |
 | `aegis.id.next.duration` | 本地 `nextId` 耗时分布 |
+| `aegis.id.reconciliation.result`，`result=healthy/warn/critical/error` | 对账执行成功且健康 / 有 WARN / 有 CRITICAL / 执行失败的次数 |
+| `aegis.id.reconciliation.issues`，`severity=INFO/WARN/CRITICAL` | 结构化对账差异数量 |
+| `aegis.id.reconciliation.duration` | 单次 scene + slot 对账耗时 |
 
-指标只包裹热路径 `nextId`，管理面低频接口不额外埋点，避免稀释发号链路数据。
+`nextId` 指标只包裹热路径，管理面低频接口不额外埋点，避免稀释发号链路数据。
+对账指标区分「执行成功但发现 CRITICAL」和「DB / Redis 读取失败」：前者记为
+`critical`，后者记为 `error`，不能都归为失败。
 
 ### 定时对账
 
@@ -169,6 +174,7 @@ aegis:
       enabled: true
       initial-delay-millis: 30000
       period-millis: 60000
+      report-capacity: 1000
       targets:
         - scene-id: order
           slot-id: 3
@@ -176,6 +182,9 @@ aegis:
 
 调度由 `SmartLifecycle` 管理：容器刷新完成后启动，关闭时先取消后续任务，再
 关闭线程池。对账器本身仍保持只读，发现 CRITICAL 不会自动修改状态。
+每次执行会生成带 `reportId` 的执行记录，包含开始 / 结束时间、状态、差异数量
+和结构化差异；默认保存在容量为 1000 的内存环形缓冲中。该记录是观测值，不是
+DB 权威状态，重启后会丢失，生产长期留存需要替换为持久化存储。
 
 ## 管理控制面 API
 
@@ -189,6 +198,7 @@ aegis:
       enabled: true
       token: change-me
       audit-capacity: 500
+      reconciliation-capacity: 1000
 ```
 
 所有请求必须携带：
@@ -204,14 +214,14 @@ X-Aegis-Admin-Token: change-me
 | 查询 | 场景、槽、range 授权、alloc 观测、审计列表和单条审计 |
 | 场景操作 | 创建场景、创建槽、关闭场景 |
 | 槽操作 | 冻结、恢复、提升 DB_ONLY |
-| 对账 | 单槽只读对账 |
+| 对账 | 单槽只读对账、最近执行记录列表、单条执行记录详情 |
 
 高危操作有显式防护：创建必须确认 SLA；恢复、关闭和 DB_ONLY 提升要求
 `approved` 与精确 `confirmText`；DB_ONLY 提升还必须确认旧入口已隔离，并携带
 `expectedEpoch` 和安全前沿。写操作会记录 `SUBMITTED / SUCCESS / FAILED` 审计。
 
-当前审计默认保存在内存环形缓冲中，只用于演示和最小运维；生产必须替换为 DB
-持久化审计，并接入 SSO、RBAC、审批流和管理后台 UI。
+当前审计和对账执行记录默认保存在内存环形缓冲中，只用于演示和最小运维；生产
+必须替换为 DB 持久化存储，并接入 SSO、RBAC、审批流和管理后台 UI。
 
 DDL：
 
@@ -283,11 +293,11 @@ mvn -o test
 
 最近一次全量验证结果：
 
-- core：26 个测试（含对账器与任务异常隔离）
+- core：27 个测试（含对账器、执行记录与任务异常隔离）
 - mybatis：11 个 H2 集成测试
 - redis：6 个测试，包含 Socket + RESP 协议测试
-- spring-boot-starter：3 个自动装配测试
-- admin：13 个管理控制面测试
+- spring-boot-starter：7 个自动装配测试
+- admin：15 个管理控制面测试
 - example：编译通过
 
 ## 文档
@@ -306,7 +316,7 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 官方适配器（当前有内置 Socket 最小适配器，但不支持连接池、Cluster、Sentinel）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表
+- 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表（当前仅提供 API，对账记录不持久化）
 - 管理后台 SSO / RBAC / 审批流和持久化审计
 - `STRICT_CONTIGUOUS` 独立串行链路
 - 完整故障注入演练

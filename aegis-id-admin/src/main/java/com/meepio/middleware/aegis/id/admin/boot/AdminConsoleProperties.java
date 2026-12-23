@@ -36,6 +36,14 @@ public class AdminConsoleProperties {
      */
     private int auditCapacity = 500;
 
+    /**
+     * 内存对账报告容量。
+     *
+     * <p>仅影响默认 InMemoryReconciliationReportStore。生产应提供数据库
+     * 或审计平台实现，此配置只用于本地开发和最小控制面验证。</p>
+     */
+    private int reconciliationCapacity = 1000;
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -60,6 +68,14 @@ public class AdminConsoleProperties {
         this.auditCapacity = auditCapacity;
     }
 
+    public int getReconciliationCapacity() {
+        return reconciliationCapacity;
+    }
+
+    public void setReconciliationCapacity(int reconciliationCapacity) {
+        this.reconciliationCapacity = reconciliationCapacity;
+    }
+
     /**
      * 校验启用状态下的最小安全要求。
      *
@@ -81,6 +97,10 @@ public class AdminConsoleProperties {
         if (auditCapacity <= 0) {
             throw new IllegalStateException(
                     "aegis.id.admin.audit-capacity must be positive");
+        }
+        if (reconciliationCapacity <= 0) {
+            throw new IllegalStateException(
+                    "aegis.id.admin.reconciliation-capacity must be positive");
         }
     }
 }

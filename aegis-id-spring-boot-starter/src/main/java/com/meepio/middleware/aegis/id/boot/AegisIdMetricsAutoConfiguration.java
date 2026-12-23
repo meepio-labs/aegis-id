@@ -1,11 +1,13 @@
 package com.meepio.middleware.aegis.id.boot;
 
 import com.meepio.middleware.aegis.id.core.AegisIdService;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -36,5 +38,17 @@ public class AegisIdMetricsAutoConfiguration {
             @Qualifier("aegisIdService") AegisIdService delegate,
             MeterRegistry meterRegistry) {
         return new MetricsAegisIdService(delegate, meterRegistry);
+    }
+
+    /**
+     * 对账指标适配器。
+     *
+     * <p>指标只在宿主提供 MeterRegistry 时启用。核心任务通过
+     * ReconciliationMetrics 接口回调，因此不引入 Micrometer 运行依赖。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(ReconciliationMetrics.class)
+    public ReconciliationMetrics reconciliationMetrics(MeterRegistry meterRegistry) {
+        return new MicrometerReconciliationMetrics(meterRegistry);
     }
 }

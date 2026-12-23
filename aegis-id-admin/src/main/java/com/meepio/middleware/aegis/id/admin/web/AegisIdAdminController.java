@@ -19,7 +19,10 @@ import com.meepio.middleware.aegis.id.core.model.AllocObservation;
 import com.meepio.middleware.aegis.id.core.model.RangeGrant;
 import com.meepio.middleware.aegis.id.core.model.Scene;
 import com.meepio.middleware.aegis.id.core.model.SlotState;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionRecord;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationExecutionStatus;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReport;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -62,6 +65,14 @@ public final class AegisIdAdminController {
      */
     private final SegmentReconciler reconciler;
 
+    /**
+     * 对账执行记录存储。
+     *
+     * <p>可为 null：兼容旧装配路径。为 null 时手动对账仍返回报告，但不保留
+     * 历史；新装配由 AutoConfiguration 注入默认内存实现。</p>
+     */
+    private final ReconciliationReportStore reportStore;
+
     /** Token 校验器。 */
     private final AdminTokenVerifier tokenVerifier;
 
@@ -69,6 +80,22 @@ public final class AegisIdAdminController {
     private final AdminAuditRecorder auditRecorder;
 
     public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
+                                  AdminTokenVerifier tokenVerifier,
+                                  AdminAuditRecorder auditRecorder) {
+        this(service, reconciler, null, tokenVerifier, auditRecorder);
+    }
+
+    /**
+     * 创建带对账记录存储的控制器。
+     *
+     * @param service 发号服务
+     * @param reconciler 只读对账器，可为 null
+     * @param reportStore 对账执行记录存储，可为 null
+     * @param tokenVerifier Token 校验器
+     * @param auditRecorder 操作审计
+     */
+    public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
+                                  ReconciliationReportStore reportStore,
                                   AdminTokenVerifier tokenVerifier,
                                   AdminAuditRecorder auditRecorder) {
         if (service == null) {
@@ -82,6 +109,7 @@ public final class AegisIdAdminController {
         }
         this.service = service;
         this.reconciler = reconciler;
+        this.reportStore = reportStore;
         this.tokenVerifier = tokenVerifier;
         this.auditRecorder = auditRecorder;
     }
@@ -310,10 +338,61 @@ public final class AegisIdAdminController {
                 request, new AdminAction<ReconciliationReport>() {
                     @Override
                     public ReconciliationReport run() {
-                        return reconciler.reconcile(request.getSceneId(),
-                                request.getSlotId());
+                        long startedAtMillis = System.currentTimeMillis();
+                        ReconciliationReport report = reconciler.reconcile(
+                                request.getSceneId(), request.getSlotId());
+                        long finishedAtMillis = System.currentTimeMillis();
+                        recordReconciliationReport(report, startedAtMillis,
+                                finishedAtMillis);
+                        return report;
                     }
                 });
+    }
+
+    /**
+     * 查询最近对账执行记录。
+     *
+     * <p>查询条件全部可选。返回的是任务执行历史，不代表槽当前实时状态；
+     * 实时状态仍应调用槽查询接口。</p>
+     */
+    @GetMapping("/reconciliations")
+    public List<ReconciliationExecutionRecord> listReconciliations(
+            @RequestParam(value = "limit", defaultValue = "100") int limit,
+            @RequestParam(value = "sceneId", required = false) String sceneId,
+            @RequestParam(value = "slotId", required = false) Integer slotId,
+            @RequestParam(value = "status", required = false)
+            ReconciliationExecutionStatus status,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        if (limit <= 0 || limit > 1000) {
+            throw new IllegalArgumentException("limit must be between 1 and 1000");
+        }
+        if (slotId != null && (slotId < 0 || slotId > 255)) {
+            throw new IllegalArgumentException("slotId must be between 0 and 255");
+        }
+        if (reportStore == null) {
+            throw new AdminReconciliationUnavailableException(
+                    "Reconciliation report store is not configured");
+        }
+        return reportStore.list(limit, sceneId, slotId, status);
+    }
+
+    /** 查询单次对账执行记录和差异明细。 */
+    @GetMapping("/reconciliations/{reportId}")
+    public ReconciliationExecutionRecord getReconciliation(
+            @PathVariable String reportId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        verifyToken(token);
+        if (reportStore == null) {
+            throw new AdminReconciliationUnavailableException(
+                    "Reconciliation report store is not configured");
+        }
+        ReconciliationExecutionRecord record = reportStore.get(reportId);
+        if (record == null) {
+            throw new AegisIdException(
+                    "reconciliation report not found: " + reportId);
+        }
+        return record;
     }
 
     /** 查询最近管理操作审计。 */
@@ -359,6 +438,21 @@ public final class AegisIdAdminController {
             throw new AegisIdException(resourceType + " not found: " + resourceId);
         }
         return value;
+    }
+
+    /**
+     * 保存一次手动对账执行记录。
+     *
+     * <p>手动对账和定时对账使用同一份记录模型，便于管理后台统一展示。
+     * 该方法只保存观测结果，不改变槽状态，也不触发自动恢复。</p>
+     */
+    private void recordReconciliationReport(ReconciliationReport report,
+            long startedAtMillis, long finishedAtMillis) {
+        if (reportStore != null) {
+            reportStore.record(ReconciliationExecutionRecord.success(
+                    UUID.randomUUID().toString(), report,
+                    startedAtMillis, finishedAtMillis));
+        }
     }
 
     /**
