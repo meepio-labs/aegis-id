@@ -158,11 +158,33 @@
 - `collected_at` 必须保留，不能与 DB 权威更新时间混淆。
 - JVM 崩溃后的 `ABANDONED` 仅表示整批废弃，不表示剩余量可回收。
 
-## 7. Redis 核心结构
+## 7. `id_strict_sequence`：严格连号独立序列表
+
+该表只服务 `STRICT_CONTIGUOUS` 场景，不与通用号段表混用。
+`current_seq` 表示“下一个待发编号”，`max_seq` 表示布局允许的最大序列值。
+该表的更新必须与业务事务同生共死，不允许独立提交。
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `scene_id` | `VARCHAR(64)` | PK | 场景 |
+| `current_seq` | `BIGINT UNSIGNED` | NOT NULL | 下一个待发的槽内序列值 |
+| `max_seq` | `BIGINT UNSIGNED` | NOT NULL | 该场景允许的最大序列值 |
+| `status` | `VARCHAR(32)` | NOT NULL | `ACTIVE` / `CLOSED` |
+| `created_at` | `DATETIME(3)` | NOT NULL | 创建时间 |
+| `updated_at` | `DATETIME(3)` | NOT NULL | 更新时间 |
+
+关键规则：
+
+- 严格连号场景创建时，本表必须与 `id_scene` 同事务插入一行。
+- `current_seq` 只能在业务事务内推进；业务回滚时必须一并回滚。
+- `max_seq` 不可回绕；达到上限后停止发号。
+- 该表不参与 slot、range、Redis 或 JVM 双缓冲链路。
+
+## 8. Redis 核心结构
 
 Redis 不属于 DB 表，但与核心表强相关，单独列出。
 
-### 7.1 槽状态 Hash
+### 8.1 槽状态 Hash
 
 Key：
 
@@ -185,7 +207,7 @@ id:seq:{scene-slot}:state
 | `status` | bucket 状态 |
 | `updated_at` | 更新时间 |
 
-### 7.2 小批领取结果 Hash
+### 8.2 小批领取结果 Hash
 
 Key：
 
@@ -212,7 +234,7 @@ id:seq:{scene-slot}:alloc:<alloc_id>
 - 禁止使用整个 scene 共享 hash tag。
 - Redis cursor 与 alloc 结果是有效代次内执行态，可能因异步复制回退，不能作为跨故障权威。
 
-## 8. 最小核心表集合
+## 9. 最小核心表集合
 
 最小实现必须包含：
 
@@ -224,4 +246,4 @@ id:seq:{scene-slot}:alloc:<alloc_id>
 
 `id_alloc_observation` 可在第一版以日志或旁路表实现，但对账和事故解释要求上线前具备。
 
-严格连号模式的独立表结构与事务契约另行设计，不复用上述通用号段表。
+严格连号模式使用第 7 节的独立表和事务绑定契约，不参与上述通用号段表。

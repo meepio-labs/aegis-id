@@ -89,3 +89,14 @@ CREATE TABLE IF NOT EXISTS id_alloc_observation (
     KEY idx_id_alloc_consumer (consumer, collected_at),
     CONSTRAINT ck_id_alloc_status CHECK (observed_status IN ('REQUESTED', 'ALLOCATED', 'CONSUMING', 'CLOSED', 'ABANDONED', 'UNCERTAIN'))
 );
+
+CREATE TABLE IF NOT EXISTS id_strict_sequence (
+    scene_id VARCHAR(64) NOT NULL PRIMARY KEY,
+    current_seq BIGINT UNSIGNED NOT NULL,
+    max_seq BIGINT UNSIGNED NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    created_at DATETIME(3) NOT NULL,
+    updated_at DATETIME(3) NOT NULL,
+    CONSTRAINT ck_id_strict_status CHECK (status IN ('ACTIVE', 'CLOSED')),
+    CONSTRAINT ck_id_strict_boundary CHECK (max_seq >= current_seq)
+);
