@@ -1,0 +1,30 @@
+.github/PULL_REQUEST_TEMPLATE.md
+  h_d81984b2cbd546 1-30
+.github/workflows/ci.yml
+  h_d81984b2cbd546 1-36
+.gitignore
+  h_d81984b2cbd546 1
+CONTRIBUTING.md
+  h_d81984b2cbd546 1-77
+README.md
+  h_d81984b2cbd546 5-15
+SECURITY.md
+  h_d81984b2cbd546 1-27
+SUPPORT.md
+  h_d81984b2cbd546 1-38
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/web/AdminApiExceptionHandler.java
+  h_d81984b2cbd546 60-63,67-68,71
+pom.xml
+  h_d81984b2cbd546 14-29,40-46,116-117,131,146,152-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "810030c1ec38645f42f59007f73246101fbd9edd",
+  "prompts": {},
+  "humans": {
+    "h_d81984b2cbd546": {
+      "author": "linzixiang.6 <linzixiang.6@jd.com>"
+    }
+  }
+}
