@@ -136,3 +136,24 @@ CREATE TABLE IF NOT EXISTS id_reconciliation_issue (
     CONSTRAINT ck_id_reconciliation_severity CHECK (
         severity IN ('INFO', 'WARN', 'CRITICAL'))
 );
+
+CREATE TABLE IF NOT EXISTS id_admin_audit_record (
+    operation_id CHAR(36) NOT NULL,
+    record_seq SMALLINT UNSIGNED NOT NULL,
+    operation_type VARCHAR(64) NOT NULL,
+    scene_id VARCHAR(64) NULL,
+    slot_id TINYINT UNSIGNED NULL,
+    operator VARCHAR(64) NOT NULL,
+    principal_source VARCHAR(64) NULL,
+    reason VARCHAR(512) NULL,
+    status VARCHAR(16) NOT NULL,
+    timestamp_millis BIGINT UNSIGNED NOT NULL,
+    message VARCHAR(1000) NULL,
+    recorded_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (operation_id, record_seq),
+    KEY idx_id_admin_audit_time (timestamp_millis),
+    KEY idx_id_admin_audit_type_time (operation_type, timestamp_millis),
+    KEY idx_id_admin_audit_operator_time (operator, timestamp_millis),
+    CONSTRAINT ck_id_admin_audit_status CHECK (
+        status IN ('SUBMITTED', 'SUCCESS', 'FAILED'))
+);

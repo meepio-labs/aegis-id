@@ -1,6 +1,7 @@
 package com.meepio.middleware.aegis.id.admin.web;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.meepio.middleware.aegis.id.admin.api.AuditExportRequest;
 import com.meepio.middleware.aegis.id.admin.api.CloseSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.BusinessReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSceneRequest;
@@ -51,8 +52,12 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.Arrays;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -754,6 +759,95 @@ public class AegisIdAdminControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest());
+    }
+
+    /**
+     * 审计导出必须按条件生成 CSV，并且导出动作本身留下 SUCCESS 审计。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>预置 order / payment 两个场景的审计；</li>
+     *   <li>按 scene=order、operation=CREATE_SCENE、status=SUCCESS 导出；</li>
+     *   <li>响应只包含 order 那一行，payment 被过滤；</li>
+     *   <li>导出完成后，审计存储中新增一条 AUDIT_EXPORT / SUCCESS。</li>
+     * </ol>
+     *
+     * <p>reason 包含逗号和引号，用于验证 CSV 转义不会破坏列结构。</p>
+     */
+    @Test
+    public void shouldExportFilteredAuditsAsCsvAndAuditExportAction()
+            throws Exception {
+        auditRecorder.record(new AdminAuditRecord(
+                "audit-order-001", "CREATE_SCENE", "order", null,
+                "operator-a", "LOCAL_TOKEN", "reason, \"important\"",
+                AdminAuditStatus.SUCCESS, 1000L, "scene created"));
+        auditRecorder.record(new AdminAuditRecord(
+                "audit-payment-001", "CREATE_SCENE", "payment", null,
+                "operator-b", "LOCAL_TOKEN", "other scene",
+                AdminAuditStatus.SUCCESS, 2000L, "scene created"));
+
+        AuditExportRequest request = new AuditExportRequest();
+        request.setSceneId("order");
+        request.setOperationType("CREATE_SCENE");
+        request.setStatus(AdminAuditStatus.SUCCESS);
+        request.setFromTimestampMillis(1000L);
+        request.setToTimestampMillis(2000L);
+        request.setReason("quarterly audit export");
+
+        mockMvc.perform(post("/api/audits/exports")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition",
+                        "attachment; filename=aegis-admin-audit.csv"))
+                .andExpect(result -> {
+                    String csv = result.getResponse().getContentAsString();
+                    assertTrue(csv.startsWith(
+                            "operationId,operationType,sceneId,slotId,operator,"));
+                    assertTrue(csv.contains("audit-order-001"));
+                    assertTrue(csv.contains("\"reason, \"\"important\"\"\""));
+                    assertFalse(csv.contains("audit-payment-001"));
+                });
+
+        AdminAuditRecord exportAudit = auditRecorder.list(1).get(0);
+        assertEquals("AUDIT_EXPORT", exportAudit.getOperationType());
+        assertEquals(AdminAuditStatus.SUCCESS, exportAudit.getStatus());
+        assertEquals("exported 1 rows", exportAudit.getMessage());
+    }
+
+    /**
+     * AUDIT_EXPORT 是独立高危权限；只有审计查看权的 VIEWER 不能导出。
+     *
+     * <p>被拒绝的请求也必须留下 ACCESS_DENIED:AUDIT_EXPORT 审计，
+     * 便于安全侧发现越权尝试。</p>
+     */
+    @Test
+    public void shouldRejectAuditExportForViewerAndRecordDeniedAction()
+            throws Exception {
+        StaticTokenAdminSecurityManager viewerManager =
+                new StaticTokenAdminSecurityManager(
+                        new AdminTokenVerifier(TOKEN), "viewer-001",
+                        "Viewer", AdminRole.VIEWER, "TEST_TOKEN");
+        AegisIdAdminController controller = new AegisIdAdminController(
+                service, reconciler, reportStore, viewerManager, auditRecorder);
+        MockMvc viewerMockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new AdminApiExceptionHandler())
+                .build();
+
+        AuditExportRequest request = new AuditExportRequest();
+        request.setReason("viewer tries export");
+
+        viewerMockMvc.perform(post("/api/audits/exports")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        AdminAuditRecord denied = auditRecorder.list(1).get(0);
+        assertEquals("ACCESS_DENIED:AUDIT_EXPORT", denied.getOperationType());
+        assertEquals(AdminAuditStatus.FAILED, denied.getStatus());
     }
 
     /**

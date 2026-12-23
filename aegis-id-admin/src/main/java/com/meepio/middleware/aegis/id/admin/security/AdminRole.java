@@ -55,7 +55,23 @@ public enum AdminRole {
             AdminPermission.SLOT_RESUME)),
 
     /** 平台管理员：当前已实现控制面的全部权限。 */
-    ADMIN(EnumSet.allOf(AdminPermission.class));
+    ADMIN(EnumSet.allOf(AdminPermission.class)),
+
+    /**
+     * 审计人员角色：可查看和导出审计证据，但不具备任何发号控制能力。
+     *
+     * <p>该角色对应安全、合规和事后复盘人员；如需资源级隔离，仍应由
+     * 公司 SSO / RBAC 在外部系统中进一步限制可见范围。</p>
+     */
+    AUDITOR(EnumSet.of(
+            AdminPermission.SCENE_READ,
+            AdminPermission.SLOT_READ,
+            AdminPermission.STRICT_SEQUENCE_READ,
+            AdminPermission.RANGE_READ,
+            AdminPermission.ALLOCATION_READ,
+            AdminPermission.RECONCILIATION_READ,
+            AdminPermission.AUDIT_READ,
+            AdminPermission.AUDIT_EXPORT));
 
     /** 该角色的默认权限集合。构造后不可修改。 */
     private final Set<AdminPermission> permissions;

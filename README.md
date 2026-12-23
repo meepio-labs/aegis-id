@@ -46,7 +46,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-server` | 最小 REMOTE HTTP 数据面服务，可复用 starter 并注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
-| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账和操作审计 |
+| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账、持久化操作审计和审计导出 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -339,8 +339,9 @@ public AdminSecurityManager adminSecurityManager() {
 
 `EXTERNAL` 模式不要求静态 Token，但如果没有安全管理器 Bean，应用启动会失败；
 不会静默退回无鉴权。内置能力权限包括场景读写、槽读写、冻结、恢复、
-DB_ONLY 提升、range / alloc / 对账 / 审计查询。内置 `VIEWER / ONCALL /
-OPERATOR / ADMIN` 角色只是权限打包，公司 RBAC 可以在自定义安全管理器中
+DB_ONLY 提升、range / alloc / 对账 / 审计查询 / 审计导出。内置
+`VIEWER / ONCALL / OPERATOR / ADMIN / AUDITOR` 角色只是权限打包，公司 RBAC
+可以在自定义安全管理器中
 直接判断权限点。
 
 当前提供的能力：
@@ -351,6 +352,28 @@ OPERATOR / ADMIN` 角色只是权限打包，公司 RBAC 可以在自定义安�
 | 场景操作 | 创建场景、创建槽、关闭场景 |
 | 槽操作 | 冻结、恢复、提升 DB_ONLY |
 | 对账 | 单槽只读对账、业务 ID 抽样对账、最近执行记录列表、单条执行记录详情 |
+| 审计 | 审计列表、单条审计详情、CSV 导出 |
+
+### 审计持久化与导出
+
+当宿主提供 `SqlSessionTemplate` 与 `PlatformTransactionManager` 时，
+`aegis-id-admin` 自动使用 `MyBatisAdminAuditRecorder`，把同一
+`operationId` 的 `SUBMITTED / SUCCESS / FAILED` 快照追加写入
+`id_admin_audit_record`。表主键为 `(operation_id, record_seq)`，历史快照
+不可覆盖；查询接口只返回每个操作的最新快照。缺少 MyBatis 基础设施时，
+自动装配退回容量受控的内存实现，用于本地开发。
+
+审计导出接口为：
+
+```text
+POST /api/audits/exports
+```
+
+请求支持 `sceneId`、`slotId`、`operationType`、`operator`、`status`、
+`fromTimestampMillis`、`toTimestampMillis` 和 `limit` 过滤。`limit` 默认
+1000、上限 10000；单次导出为同步 CSV 响应，不落盘、不生成后台任务。导出
+需要独立的 `AUDIT_EXPORT` 权限；导出动作自身也会记录
+`SUBMITTED → SUCCESS / FAILED` 审计。
 
 ### 业务 ID 抽样对账
 
@@ -385,11 +408,12 @@ epoch。
 `operator` 字段已废弃，不再参与权限判断，也不能伪造审计操作人。写权限不足
 会返回 403，并记录 `ACCESS_DENIED:<PERMISSION>` 审计。
 
-操作审计当前保存在内存环形缓冲中，只用于演示和最小运维；生产必须替换为
-持久化审计存储。对账执行记录在 `MYBATIS_REDIS` 后端会自动写入
+操作审计在有 MyBatis 基础设施的应用中自动持久化；没有 DB 会话的应用会退回
+内存环形缓冲，只适合演示和最小运维，生产必须提供 DB 基础设施或自定义
+`AdminAuditRecorder`。对账执行记录在 `MYBATIS_REDIS` 后端会自动写入
 `id_reconciliation_execution` / `id_reconciliation_issue` 两张表，服务重启后
 仍可查询；`MEMORY` 后端仍使用内存实现。本模块已提供 SSO / RBAC 接入 SPI，
-但公司 SSO 适配、审批流、审计导出和管理后台 UI 仍需宿主或平台侧实现。
+但公司 SSO 适配、审批流、异步导出任务和管理后台 UI 仍需宿主或平台侧实现。
 
 DDL：
 
@@ -612,7 +636,7 @@ mvn -o test
 - server：8 个 REMOTE 数据面 / 注册生命周期测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
-- admin：30 个管理控制面测试（含业务抽样对账 API 和自动装配）
+- admin：36 个管理控制面测试（含业务抽样对账、持久化审计和 CSV 导出）
 - drill：6 个协议故障演练测试
 - example：编译通过
 
@@ -634,7 +658,7 @@ mvn -o test
 - Jedis / Lettuce / Redisson 适配器的 Cluster、Sentinel、代理和公司统一 Redis SDK 接入（当前适配器仅支持单机 Redis 自动装配）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
 - 管理后台 UI 和重复 / 跳号 / 停滞报表（单槽对账历史已支持 DB 持久化，业务抽样对账当前仅提供实时 API）
-- 管理后台 SSO / RBAC / 审批流和持久化操作审计
+- 管理后台 SSO / RBAC / 审批流和异步审计导出任务
 - 完整故障注入演练
 - gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练
 

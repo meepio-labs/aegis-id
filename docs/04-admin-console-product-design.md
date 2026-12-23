@@ -605,18 +605,66 @@ JVM 观测值
 
 ### 7.7.3 导出
 
-支持按以下维度导出：
+当前控制面 API 支持按以下维度导出：
 
 - scene
 - slot
-- epoch
-- range_id
-- alloc_id
 - operation_type
 - operator
+- status
 - 时间窗口
 
-导出任务必须本身进入审计。
+单次导出默认最多 1000 条，上限 10000 条。当前实现为同步 CSV 响应，不落盘、
+不创建后台任务；审计规模超过上限时应按时间窗口分批导出。后续如演进为异步
+导出任务，必须保留“导出任务自身进入审计”的约束。
+
+当前 API：
+
+```text
+POST /api/audits/exports
+X-Aegis-Admin-Token: <token>
+Content-Type: application/json
+```
+
+```json
+{
+  "sceneId": "order",
+  "slotId": 3,
+  "operationType": "FREEZE_SLOT",
+  "operator": "operator-001",
+  "status": "SUCCESS",
+  "fromTimestampMillis": 1760000000000,
+  "toTimestampMillis": 1760086400000,
+  "limit": 1000,
+  "reason": "incident review"
+}
+```
+
+响应为 UTF-8 CSV，固定列顺序为：
+
+```text
+operationId,operationType,sceneId,slotId,operator,principalSource,status,timestampMillis,reason,message
+```
+
+执行流程：
+
+1. 认证并校验 `AUDIT_EXPORT` 权限；
+2. 校验 `reason`、`limit` 和时间窗口；
+3. 写入 `AUDIT_EXPORT / SUBMITTED` 审计；
+4. 读取最近审计并按条件过滤；
+5. 生成 CSV；
+6. 写入 `AUDIT_EXPORT / SUCCESS`，message 只记录导出行数；
+7. 返回 CSV 和附件响应头。
+
+权限说明：`AUDIT_EXPORT` 与 `AUDIT_READ` 分离。默认内置角色中，
+`ADMIN` 和 `AUDITOR` 可以导出，`VIEWER` 不能导出；`ONCALL` / `OPERATOR`
+当前也未默认授予导出权限，如需放开应由公司 RBAC 显式授权。
+
+审计持久化说明：宿主提供 MyBatis `SqlSessionTemplate` 和事务管理器时，
+控制面自动使用 `MyBatisAdminAuditRecorder`。同一 `operationId` 的
+`SUBMITTED / SUCCESS / FAILED` 快照全部追加到 `id_admin_audit_record`，
+主键为 `(operation_id, record_seq)`；审计列表与详情只返回每个操作的最新
+快照。没有 MyBatis 基础设施时退回内存实现，仅用于本地开发。
 
 ## 8. 高危操作流程
 
@@ -809,6 +857,8 @@ DB 条件更新 epoch = epoch + 1
 
 该底座不等于完整产品权限系统。资源级隔离（例如“业务研发只能查看自有场景”）、
 审批流、强制下线、账号生命周期和审计导出仍需公司 SSO / RBAC / 审批平台完成。
+当前工程已内置 `AUDITOR` 角色、审计持久化和同步 CSV 导出；仍需补齐的是
+公司身份系统对接、资源级隔离、审批流、强制下线和异步导出任务。
 
 ## 10. API 契约原则
 

@@ -46,5 +46,13 @@ public enum AdminPermission {
     RECONCILIATION_EXECUTE,
 
     /** 查询管理操作审计。 */
-    AUDIT_READ
+    AUDIT_READ,
+
+    /**
+     * 导出管理操作审计。
+     *
+     * <p>导出是读取型高危动作，可能带出操作人、原因和故障信息，因此与
+     * AUDIT_READ 分离，不能因为能查看审计就默认能批量导出。</p>
+     */
+    AUDIT_EXPORT
 }

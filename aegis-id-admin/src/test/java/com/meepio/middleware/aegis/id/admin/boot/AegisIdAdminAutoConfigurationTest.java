@@ -7,6 +7,8 @@ import com.meepio.middleware.aegis.id.admin.security.AdminRole;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.web.AdminAuthenticationException;
 import com.meepio.middleware.aegis.id.admin.web.AdminAuthorizationException;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.audit.MyBatisAdminAuditRecorder;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -19,14 +21,20 @@ import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
 import com.meepio.middleware.aegis.id.core.model.Scene;
 import com.meepio.middleware.aegis.id.core.model.StrictSequenceState;
 import com.meepio.middleware.aegis.id.core.model.StrictSequenceStatus;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.h2.jdbcx.JdbcDataSource;
 import org.junit.After;
 import org.junit.Test;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Collections;
@@ -183,6 +191,28 @@ public class AegisIdAdminAutoConfigurationTest {
         assertTrue(injected instanceof BusinessIdSampleReconciler);
     }
 
+    /**
+     * 宿主已经提供 MyBatis 会话与事务管理器时，默认审计应自动切换为
+     * DB 追加式实现。
+     *
+     * <p>这个选择非常重要：如果装配层仍然退回内存实现，服务重启后所有
+     * 管理操作证据都会丢失，但启动日志不会出现任何错误。该测试把这种
+     * “静默降级”变成显式失败。</p>
+     */
+    @Test
+    public void shouldUseMyBatisAuditRecorderWhenInfrastructureExists()
+            throws Exception {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, MyBatisConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        AdminAuditRecorder recorder = context.getBean(AdminAuditRecorder.class);
+
+        assertTrue(recorder instanceof MyBatisAdminAuditRecorder);
+    }
+
     private ConfigurableApplicationContext run(String... properties) {
         SpringApplication application = application();
         return application.run(properties);
@@ -262,6 +292,45 @@ public class AegisIdAdminAutoConfigurationTest {
                     return Collections.emptyList();
                 }
             };
+        }
+    }
+
+    /**
+     * 提供最小 MyBatis 基础设施，模拟宿主已经装配 DB 访问能力。
+     *
+     * <p>这里不执行任何 SQL；本测试只关心自动装配选择哪个 recorder 实现。
+     * SQL 行为由 MyBatisAdminAuditRecorderTest 单独验证。</p>
+     */
+    @Configuration
+    static class MyBatisConfiguration {
+        @Bean
+        public JdbcDataSource dataSource() {
+            JdbcDataSource dataSource = new JdbcDataSource();
+            dataSource.setURL("jdbc:h2:mem:aegis_admin_autoconfigure_test;"
+                    + "DB_CLOSE_DELAY=-1");
+            dataSource.setUser("sa");
+            dataSource.setPassword("");
+            return dataSource;
+        }
+
+        @Bean
+        public SqlSessionFactory sqlSessionFactory(
+                JdbcDataSource dataSource) throws Exception {
+            SqlSessionFactoryBean factoryBean = new SqlSessionFactoryBean();
+            factoryBean.setDataSource(dataSource);
+            return factoryBean.getObject();
+        }
+
+        @Bean
+        public SqlSessionTemplate sqlSessionTemplate(
+                SqlSessionFactory sqlSessionFactory) {
+            return new SqlSessionTemplate(sqlSessionFactory);
+        }
+
+        @Bean
+        public PlatformTransactionManager transactionManager(
+                JdbcDataSource dataSource) {
+            return new DataSourceTransactionManager(dataSource);
         }
     }
 

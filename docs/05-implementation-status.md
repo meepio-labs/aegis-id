@@ -249,7 +249,7 @@
   - `requirePermission` 按能力权限授权；
   - TOKEN 模式内置静态 Token 管理器；
   - EXTERNAL 模式要求宿主提供自定义 SSO / RBAC 适配，缺失时启动失败。
-- 内置 `VIEWER / ONCALL / OPERATOR / ADMIN` 角色和
+- 内置 `VIEWER / ONCALL / OPERATOR / ADMIN / AUDITOR` 角色和
   `AdminPermission` 能力权限，覆盖场景、槽、range、alloc、对账和审计。
 - 查询场景、槽、range 授权、alloc 观测和操作审计。
 - 场景分页查询，支持 `mode / status / ownerApp` 过滤。
@@ -262,8 +262,20 @@
   未提供 reconciler 时返回 503。
 - 查询最近对账执行记录，支持 `limit / sceneId / slotId / status` 过滤。
 - 按 `reportId` 查询单次执行记录和差异明细。
+- 审计导出 `POST /api/audits/exports`：
+  - 支持 scene、slot、operationType、operator、status 和时间窗口过滤；
+  - `limit` 默认 1000、上限 10000；
+  - 返回 UTF-8 CSV，不落盘、不创建后台任务；
+  - 需要独立的 `AUDIT_EXPORT` 权限；
+  - 导出动作自身记录 `SUBMITTED → SUCCESS / FAILED` 审计；
+  - 成功审计 message 只记录导出行数，不记录 CSV 内容。
 - 查询接口把底层 null 结果映射为 404。
-- 所有写操作记录 `SUBMITTED → SUCCESS / FAILED` 内存审计。
+- 所有写操作记录 `SUBMITTED → SUCCESS / FAILED` 审计。
+- 宿主提供 MyBatis 会话与事务管理器时，自动使用
+  `MyBatisAdminAuditRecorder`，把审计快照追加到 `id_admin_audit_record`；
+  缺少 MyBatis 基础设施时退回内存实现。
+- 同一 `operationId` 的历史快照全部落库，主键为
+  `(operation_id, record_seq)`；查询接口只返回最新快照。
 - 审计的 operator 与 principalSource 来自服务端认证主体；请求体 operator
   已废弃，不能伪造审计操作人。
 - 写操作权限不足返回 403，并记录 `ACCESS_DENIED:<PERMISSION>` 审计。
@@ -272,8 +284,8 @@
 - 关闭场景要求 `approved=true` 和 `CLOSE_SCENE`。
 - DB_ONLY 提升要求 `entryIsolated=true`、`approved=true`、
   `PROMOTE_DB_ONLY`、`expectedEpoch` 和 `safeAuthorizedEnd`。
-- 管理后台测试覆盖认证、403 授权拒绝、可信审计、确认协议、404、409
-  和对账行为。
+- 管理后台测试覆盖认证、403 授权拒绝、可信审计、确认协议、404、409、
+  对账行为、持久化审计快照和 CSV 导出。
 
 ### 服务形态
 
@@ -346,7 +358,7 @@
 | server | 8 个测试通过 |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
-| admin | 30 个测试通过 |
+| admin | 36 个测试通过（含持久化审计和 CSV 导出） |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -440,7 +452,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 - Web UI；
 - 公司 SSO / RBAC 的具体适配（安全 SPI 已提供）；
 - 审批流；
-- 审计持久化和导出；
+- 异步审计导出任务和长周期留存治理；
 - 批量巡检、容量报表和告警工作台；
 - 高危操作的二次审批和分权执行。
 
@@ -487,6 +499,6 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。
-8. 管理后台完成 SSO / RBAC、审批流和持久化审计能力。
+8. 管理后台完成 SSO / RBAC、审批流、资源级隔离和异步审计导出能力。
 
 在这些项完成前，当前版本的定位是协议验证和集成开发基线。
