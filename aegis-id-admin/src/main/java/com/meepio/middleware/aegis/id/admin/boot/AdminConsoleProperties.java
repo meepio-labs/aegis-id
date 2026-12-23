@@ -1,5 +1,6 @@
 package com.meepio.middleware.aegis.id.admin.boot;
 
+import com.meepio.middleware.aegis.id.admin.security.AdminRole;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -44,6 +45,9 @@ public class AdminConsoleProperties {
      */
     private int reconciliationCapacity = 1000;
 
+    /** 管理后台安全配置。 */
+    private Security security = new Security();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -76,6 +80,14 @@ public class AdminConsoleProperties {
         this.reconciliationCapacity = reconciliationCapacity;
     }
 
+    public Security getSecurity() {
+        return security;
+    }
+
+    public void setSecurity(Security security) {
+        this.security = security == null ? new Security() : security;
+    }
+
     /**
      * 校验启用状态下的最小安全要求。
      *
@@ -90,10 +102,6 @@ public class AdminConsoleProperties {
         if (!enabled) {
             return;
         }
-        if (token == null || token.trim().isEmpty()) {
-            throw new IllegalStateException(
-                    "aegis.id.admin.token must not be blank when admin console is enabled");
-        }
         if (auditCapacity <= 0) {
             throw new IllegalStateException(
                     "aegis.id.admin.audit-capacity must be positive");
@@ -101,6 +109,114 @@ public class AdminConsoleProperties {
         if (reconciliationCapacity <= 0) {
             throw new IllegalStateException(
                     "aegis.id.admin.reconciliation-capacity must be positive");
+        }
+        security.validateForEnabled(this);
+    }
+
+    /**
+     * 管理后台安全配置。
+     *
+     * <p>TOKEN 模式是默认兼容模式：继续使用静态 Token，并把该 Token 映射为
+     * 一个本地主体。EXTERNAL 模式表示凭据解析和权限判断完全交给宿主应用
+     * 提供的 {@code AdminSecurityManager}，通常用于接入公司 SSO / RBAC。</p>
+     */
+    public static class Security {
+
+        /**
+         * 安全实现模式：TOKEN / EXTERNAL。
+         *
+         * <p>TOKEN 是本地默认；EXTERNAL 不创建静态 Token 安全管理器，
+         * 必须由宿主应用提供 AdminSecurityManager Bean。</p>
+         */
+        private String mode = "TOKEN";
+
+        /**
+         * TOKEN 模式下的可信账号 ID。
+         *
+         * <p>该值写入审计 operator，不能再信任请求体中的 operator 字段。</p>
+         */
+        private String operatorId = "local-admin";
+
+        /** TOKEN 模式下的展示名。 */
+        private String operatorName = "Local Admin";
+
+        /** TOKEN 模式下的默认角色；默认 ADMIN 以兼容旧版本能力。 */
+        private AdminRole role = AdminRole.ADMIN;
+
+        /** 身份来源标记，写入审计，便于区分本地 Token 和 SSO。 */
+        private String sourceType = "LOCAL_TOKEN";
+
+        public String getMode() {
+            return mode;
+        }
+
+        public void setMode(String mode) {
+            this.mode = mode;
+        }
+
+        public String getOperatorId() {
+            return operatorId;
+        }
+
+        public void setOperatorId(String operatorId) {
+            this.operatorId = operatorId;
+        }
+
+        public String getOperatorName() {
+            return operatorName;
+        }
+
+        public void setOperatorName(String operatorName) {
+            this.operatorName = operatorName;
+        }
+
+        public AdminRole getRole() {
+            return role;
+        }
+
+        public void setRole(AdminRole role) {
+            this.role = role;
+        }
+
+        public String getSourceType() {
+            return sourceType;
+        }
+
+        public void setSourceType(String sourceType) {
+            this.sourceType = sourceType;
+        }
+
+        /**
+         * 校验安全配置。
+         *
+         * <p>TOKEN 模式仍必须提供非空 Token，避免默认开放管理面；
+         * EXTERNAL 模式允许 Token 为空，但自动装配稍后必须找到一个
+         * 自定义 AdminSecurityManager，否则启动失败。</p>
+         */
+        private void validateForEnabled(AdminConsoleProperties parent) {
+            if (mode == null || mode.trim().isEmpty()) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.security.mode must not be blank");
+            }
+            String normalized = mode.trim().toUpperCase();
+            if (!"TOKEN".equals(normalized) && !"EXTERNAL".equals(normalized)) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.security.mode must be TOKEN or EXTERNAL");
+            }
+            if ("TOKEN".equals(normalized)) {
+                if (parent.token == null || parent.token.trim().isEmpty()) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.token must not be blank in TOKEN mode");
+                }
+                if (role == null) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.security.role must not be null in TOKEN mode");
+                }
+                if (operatorId == null || operatorId.trim().isEmpty()) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.security.operator-id must not be blank in TOKEN mode");
+                }
+            }
         }
     }
 }

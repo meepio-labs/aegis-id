@@ -145,8 +145,16 @@
 `aegis-id-admin` 已实现最小控制面 HTTP API：
 
 - Boot 2 的 `spring.factories` 与 Boot 3 / 4 的 `AutoConfiguration.imports` 双注册。
-- 默认关闭；`aegis.id.admin.enabled=true` 时要求配置非空 token。
+- 默认关闭；启用后 TOKEN 模式要求非空 token，EXTERNAL 模式要求自定义
+  `AdminSecurityManager`。
 - 使用常量时间比较校验 `X-Aegis-Admin-Token`。
+- 提供 `AdminSecurityManager` 安全 SPI：
+  - `authenticate` 把请求凭据解析为服务端可信主体；
+  - `requirePermission` 按能力权限授权；
+  - TOKEN 模式内置静态 Token 管理器；
+  - EXTERNAL 模式要求宿主提供自定义 SSO / RBAC 适配，缺失时启动失败。
+- 内置 `VIEWER / ONCALL / OPERATOR / ADMIN` 角色和
+  `AdminPermission` 能力权限，覆盖场景、槽、range、alloc、对账和审计。
 - 查询场景、槽、range 授权、alloc 观测和操作审计。
 - 创建场景、创建槽、关闭场景。
 - 冻结槽、恢复槽和提升 DB_ONLY。
@@ -155,12 +163,16 @@
 - 按 `reportId` 查询单次执行记录和差异明细。
 - 查询接口把底层 null 结果映射为 404。
 - 所有写操作记录 `SUBMITTED → SUCCESS / FAILED` 内存审计。
+- 审计的 operator 与 principalSource 来自服务端认证主体；请求体 operator
+  已废弃，不能伪造审计操作人。
+- 写操作权限不足返回 403，并记录 `ACCESS_DENIED:<PERMISSION>` 审计。
 - 创建场景要求 `confirmed=true`。
 - 恢复槽要求 `approved=true` 和 `RESUME_SLOT`。
 - 关闭场景要求 `approved=true` 和 `CLOSE_SCENE`。
 - DB_ONLY 提升要求 `entryIsolated=true`、`approved=true`、
   `PROMOTE_DB_ONLY`、`expectedEpoch` 和 `safeAuthorizedEnd`。
-- 管理后台测试覆盖鉴权、确认协议、审计、404、409 和对账行为。
+- 管理后台测试覆盖认证、403 授权拒绝、可信审计、确认协议、404、409
+  和对账行为。
 
 ### 服务形态
 
@@ -231,7 +243,7 @@
 | registry-api | 8 个测试通过 |
 | server | 8 个测试通过 |
 | client | 19 个测试通过 |
-| admin | 15 个测试通过 |
+| admin | 19 个测试通过 |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -307,7 +319,8 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 最小管理控制面 HTTP API 已实现，但产品级管理后台尚未实现。还缺：
 
 - Web UI；
-- SSO / RBAC / 审批流；
+- 公司 SSO / RBAC 的具体适配（安全 SPI 已提供）；
+- 审批流；
 - 审计持久化和导出；
 - 场景列表接口（当前 `AegisIdAuthority` 尚无 list-all-scenes 查询）；
 - 批量巡检、容量报表和告警工作台；

@@ -31,7 +31,7 @@ public final class CreateSceneRequest extends AdminOperationRequest {
     private boolean confirmed;
 
     public void validate() {
-        requireOperatorAndReason();
+        requireReason();
         if (isBlank(sceneId)) {
             throw new IllegalArgumentException("sceneId must not be blank");
         }

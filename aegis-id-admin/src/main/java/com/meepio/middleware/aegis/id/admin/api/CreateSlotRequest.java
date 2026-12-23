@@ -24,7 +24,7 @@ public final class CreateSlotRequest extends AdminOperationRequest {
     private boolean confirmed;
 
     public void validate() {
-        requireOperatorAndReason();
+        requireReason();
         if (slotId < 0) {
             throw new IllegalArgumentException("slotId must not be negative");
         }

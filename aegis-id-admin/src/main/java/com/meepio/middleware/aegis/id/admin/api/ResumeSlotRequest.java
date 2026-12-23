@@ -15,7 +15,7 @@ public final class ResumeSlotRequest extends AdminOperationRequest {
     private String confirmText;
 
     public void validate() {
-        requireOperatorAndReason();
+        requireReason();
         requireConfirmation(approved, confirmText, "RESUME_SLOT");
     }
 

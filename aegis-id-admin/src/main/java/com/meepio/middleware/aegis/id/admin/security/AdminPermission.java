@@ -1,0 +1,47 @@
+package com.meepio.middleware.aegis.id.admin.security;
+
+/**
+ * 管理后台权限点。
+ *
+ * <p>权限点以“能力”为粒度，而不是以 URL 为粒度。原因是同一个能力可能被
+ * HTTP、未来管理后台 UI 或内部运维脚本复用；如果权限绑定 URL，后续改路由
+ * 就会悄悄改变安全边界。</p>
+ *
+ * <p>当前只覆盖已实现的控制面能力。槽迁移、审计导出、审批流等能力落地时
+ * 必须新增权限点，不允许复用宽泛的写权限绕过权限矩阵。</p>
+ */
+public enum AdminPermission {
+
+    /** 查看场景契约和场景级授权列表。 */
+    SCENE_READ,
+
+    /** 创建场景、创建槽、关闭场景。 */
+    SCENE_WRITE,
+
+    /** 查看槽状态和槽级观测数据。 */
+    SLOT_READ,
+
+    /** 冻结槽。这是值班止损动作，授权后应尽量短路径执行。 */
+    SLOT_FREEZE,
+
+    /** 恢复冻结槽。该动作仍需请求中的审批确认字段。 */
+    SLOT_RESUME,
+
+    /** 提升 epoch 并切换 DB_ONLY。这是最高风险控制面动作。 */
+    SLOT_PROMOTE_DB_ONLY,
+
+    /** 查询 range 授权详情。 */
+    RANGE_READ,
+
+    /** 查询 alloc 观测详情。观测值只用于对账，不允许回收号码。 */
+    ALLOCATION_READ,
+
+    /** 查询对账执行历史和单次报告。 */
+    RECONCILIATION_READ,
+
+    /** 触发单槽只读对账。对账不修改状态，但可能消耗 DB / Redis 读资源。 */
+    RECONCILIATION_EXECUTE,
+
+    /** 查询管理操作审计。 */
+    AUDIT_READ
+}

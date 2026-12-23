@@ -13,6 +13,11 @@ import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
 import com.meepio.middleware.aegis.id.admin.boot.AdminTokenVerifier;
+import com.meepio.middleware.aegis.id.admin.security.AdminPermission;
+import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
+import com.meepio.middleware.aegis.id.admin.security.AdminRole;
+import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
+import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.AegisIdException;
 import com.meepio.middleware.aegis.id.core.model.AllocObservation;
@@ -39,13 +44,14 @@ import java.util.UUID;
 /**
  * Aegis ID 最小管理控制面 API。
  *
- * <p>该控制面只暴露已经实现且语义明确的动作。所有写操作都会：
- * 先校验 Token 和请求字段，再写入 SUBMITTED 审计，然后调用
+ * <p>该控制面只暴露已经实现且语义明确的动作。所有请求都会先认证主体并
+ * 检查能力权限；写操作再校验请求字段、写入 SUBMITTED 审计，然后调用
  * {@link AegisIdService}，最后写入 SUCCESS / FAILED 审计。</p>
  *
- * <p>安全说明：当前使用 {@code X-Aegis-Admin-Token} 作为最小鉴权，兼容
- * Spring MVC 5/6/7。生产环境应把该 API 放到内网管理域，并接入统一
- * SSO、RBAC 和审批系统。</p>
+ * <p>安全说明：默认实现把 {@code X-Aegis-Admin-Token} 解释为本地静态 Token；
+ * 宿主应用可提供自定义 {@link AdminSecurityManager}，把同一请求头解释为
+ * SSO ticket、会话 ID 或公司网关注入的凭据。权限按能力点判断，可信操作人
+ * 来自服务端认证主体，不能由请求体伪造。该 API 仍应部署在受控管理域。</p>
  */
 @RestController
 @RequestMapping("/api")
@@ -73,8 +79,8 @@ public final class AegisIdAdminController {
      */
     private final ReconciliationReportStore reportStore;
 
-    /** Token 校验器。 */
-    private final AdminTokenVerifier tokenVerifier;
+    /** 安全管理器：负责凭据认证和能力授权。 */
+    private final AdminSecurityManager securityManager;
 
     /** 控制操作审计。 */
     private final AdminAuditRecorder auditRecorder;
@@ -82,7 +88,11 @@ public final class AegisIdAdminController {
     public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
                                   AdminTokenVerifier tokenVerifier,
                                   AdminAuditRecorder auditRecorder) {
-        this(service, reconciler, null, tokenVerifier, auditRecorder);
+        this(service, reconciler, null,
+                new StaticTokenAdminSecurityManager(tokenVerifier,
+                        "local-admin", "Local Admin", AdminRole.ADMIN,
+                        "LOCAL_TOKEN"),
+                auditRecorder);
     }
 
     /**
@@ -91,18 +101,41 @@ public final class AegisIdAdminController {
      * @param service 发号服务
      * @param reconciler 只读对账器，可为 null
      * @param reportStore 对账执行记录存储，可为 null
-     * @param tokenVerifier Token 校验器
+     * @param tokenVerifier Token 校验器，将被包装为默认本地安全管理器
      * @param auditRecorder 操作审计
      */
     public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
                                   ReconciliationReportStore reportStore,
                                   AdminTokenVerifier tokenVerifier,
                                   AdminAuditRecorder auditRecorder) {
+        this(service, reconciler, reportStore,
+                new StaticTokenAdminSecurityManager(tokenVerifier,
+                        "local-admin", "Local Admin", AdminRole.ADMIN,
+                        "LOCAL_TOKEN"),
+                auditRecorder);
+    }
+
+    /**
+     * 创建带安全管理器的控制器。
+     *
+     * <p>这是新装配路径。安全管理器可以来自本地静态 Token，也可以来自
+     * 宿主应用的 SSO / RBAC 适配层。</p>
+     *
+     * @param service 发号服务
+     * @param reconciler 只读对账器，可为 null
+     * @param reportStore 对账执行记录存储，可为 null
+     * @param securityManager 安全管理器，负责认证和授权
+     * @param auditRecorder 操作审计
+     */
+    public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
+                                  ReconciliationReportStore reportStore,
+                                  AdminSecurityManager securityManager,
+                                  AdminAuditRecorder auditRecorder) {
         if (service == null) {
             throw new IllegalArgumentException("service must not be null");
         }
-        if (tokenVerifier == null) {
-            throw new IllegalArgumentException("tokenVerifier must not be null");
+        if (securityManager == null) {
+            throw new IllegalArgumentException("securityManager must not be null");
         }
         if (auditRecorder == null) {
             throw new IllegalArgumentException("auditRecorder must not be null");
@@ -110,7 +143,7 @@ public final class AegisIdAdminController {
         this.service = service;
         this.reconciler = reconciler;
         this.reportStore = reportStore;
-        this.tokenVerifier = tokenVerifier;
+        this.securityManager = securityManager;
         this.auditRecorder = auditRecorder;
     }
 
@@ -123,7 +156,7 @@ public final class AegisIdAdminController {
     @GetMapping("/scenes/{sceneId}")
     public Scene getScene(@PathVariable String sceneId,
                           @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.SCENE_READ);
         return requireFound(service.getScene(sceneId), "scene", sceneId);
     }
 
@@ -131,7 +164,7 @@ public final class AegisIdAdminController {
     @GetMapping("/scenes/{sceneId}/ranges")
     public List<RangeGrant> listRanges(@PathVariable String sceneId,
                                        @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.SCENE_READ);
         return service.listRangeGrants(sceneId);
     }
 
@@ -139,7 +172,7 @@ public final class AegisIdAdminController {
     @GetMapping("/scenes/{sceneId}/allocations")
     public List<AllocObservation> listAllocations(@PathVariable String sceneId,
                                                   @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.ALLOCATION_READ);
         return service.listAllocObservations(sceneId);
     }
 
@@ -148,7 +181,7 @@ public final class AegisIdAdminController {
      *
      * <p>执行流程：</p>
      * <ol>
-     *   <li>Token 校验；</li>
+     *   <li>认证与 SCENE_WRITE 授权；</li>
      *   <li>请求字段与 confirmed 校验；</li>
      *   <li>调用 DB 权威层创建场景；</li>
      *   <li>返回场景契约并写审计。</li>
@@ -158,9 +191,10 @@ public final class AegisIdAdminController {
     public AdminOperationResponse<Scene> createScene(
             @RequestHeader(value = TOKEN_HEADER, required = false) String token,
             @RequestBody CreateSceneRequest request) {
-        verifyToken(token);
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.SCENE_WRITE, request.getSceneId(), null, request);
         request.validate();
-        return execute("CREATE_SCENE", request.getSceneId(), null, request,
+        return execute("CREATE_SCENE", request.getSceneId(), null, request, principal,
                 new AdminAction<Scene>() {
                     @Override
                     public Scene run() {
@@ -177,9 +211,10 @@ public final class AegisIdAdminController {
             @PathVariable String sceneId,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token,
             @RequestBody CreateSlotRequest request) {
-        verifyToken(token);
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.SCENE_WRITE, sceneId, request.getSlotId(), request);
         request.validate();
-        return execute("CREATE_SLOT", sceneId, request.getSlotId(), request,
+        return execute("CREATE_SLOT", sceneId, request.getSlotId(), request, principal,
                 new AdminAction<SlotState>() {
                     @Override
                     public SlotState run() {
@@ -195,7 +230,7 @@ public final class AegisIdAdminController {
     public SlotState getSlot(@PathVariable String sceneId,
                              @PathVariable int slotId,
                              @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.SLOT_READ);
         return requireFound(service.getSlotState(sceneId, slotId), "slot",
                 sceneId + "/" + slotId);
     }
@@ -212,9 +247,10 @@ public final class AegisIdAdminController {
             @PathVariable int slotId,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token,
             @RequestBody FreezeSlotRequest request) {
-        verifyToken(token);
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.SLOT_FREEZE, sceneId, slotId, request);
         request.validate();
-        return execute("FREEZE_SLOT", sceneId, slotId, request,
+        return execute("FREEZE_SLOT", sceneId, slotId, request, principal,
                 new AdminAction<SlotState>() {
                     @Override
                     public SlotState run() {
@@ -236,9 +272,10 @@ public final class AegisIdAdminController {
             @PathVariable int slotId,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token,
             @RequestBody ResumeSlotRequest request) {
-        verifyToken(token);
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.SLOT_RESUME, sceneId, slotId, request);
         request.validate();
-        return execute("RESUME_SLOT", sceneId, slotId, request,
+        return execute("RESUME_SLOT", sceneId, slotId, request, principal,
                 new AdminAction<SlotState>() {
                     @Override
                     public SlotState run() {
@@ -266,16 +303,17 @@ public final class AegisIdAdminController {
             @PathVariable int slotId,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token,
             @RequestBody PromoteDbOnlyRequest request) {
-        verifyToken(token);
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.SLOT_PROMOTE_DB_ONLY, sceneId, slotId, request);
         request.validate();
-        return execute("PROMOTE_DB_ONLY", sceneId, slotId, request,
+        return execute("PROMOTE_DB_ONLY", sceneId, slotId, request, principal,
                 new AdminAction<SlotState>() {
                     @Override
                     public SlotState run() {
                         return service.promoteEpochToDbOnly(sceneId, slotId,
                                 request.getExpectedEpoch(),
                                 request.getSafeAuthorizedEnd(),
-                                request.getOperator(), request.getReason());
+                                principal.getUserId(), request.getReason());
                     }
                 });
     }
@@ -290,9 +328,10 @@ public final class AegisIdAdminController {
             @PathVariable String sceneId,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token,
             @RequestBody CloseSceneRequest request) {
-        verifyToken(token);
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.SCENE_WRITE, sceneId, null, request);
         request.validate();
-        return execute("CLOSE_SCENE", sceneId, null, request,
+        return execute("CLOSE_SCENE", sceneId, null, request, principal,
                 new AdminAction<Scene>() {
                     @Override
                     public Scene run() {
@@ -306,7 +345,7 @@ public final class AegisIdAdminController {
     @GetMapping("/ranges/{rangeId}")
     public RangeGrant getRange(@PathVariable String rangeId,
                                @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.RANGE_READ);
         return requireFound(service.getRangeGrant(rangeId), "range grant", rangeId);
     }
 
@@ -314,7 +353,7 @@ public final class AegisIdAdminController {
     @GetMapping("/allocations/{allocId}")
     public AllocObservation getAllocation(@PathVariable String allocId,
                                           @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.ALLOCATION_READ);
         return requireFound(service.getAllocObservation(allocId), "allocation", allocId);
     }
 
@@ -328,14 +367,16 @@ public final class AegisIdAdminController {
     public AdminOperationResponse<ReconciliationReport> reconcile(
             @RequestHeader(value = TOKEN_HEADER, required = false) String token,
             @RequestBody ReconcileRequest request) {
-        verifyToken(token);
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.RECONCILIATION_EXECUTE,
+                request.getSceneId(), request.getSlotId(), request);
         request.validate();
         if (reconciler == null) {
             throw new AdminReconciliationUnavailableException(
                     "SegmentReconciler is not configured for the current backend");
         }
         return execute("RECONCILE", request.getSceneId(), request.getSlotId(),
-                request, new AdminAction<ReconciliationReport>() {
+                request, principal, new AdminAction<ReconciliationReport>() {
                     @Override
                     public ReconciliationReport run() {
                         long startedAtMillis = System.currentTimeMillis();
@@ -363,7 +404,7 @@ public final class AegisIdAdminController {
             @RequestParam(value = "status", required = false)
             ReconciliationExecutionStatus status,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.RECONCILIATION_READ);
         if (limit <= 0 || limit > 1000) {
             throw new IllegalArgumentException("limit must be between 1 and 1000");
         }
@@ -382,7 +423,7 @@ public final class AegisIdAdminController {
     public ReconciliationExecutionRecord getReconciliation(
             @PathVariable String reportId,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.RECONCILIATION_READ);
         if (reportStore == null) {
             throw new AdminReconciliationUnavailableException(
                     "Reconciliation report store is not configured");
@@ -400,7 +441,7 @@ public final class AegisIdAdminController {
     public List<AdminAuditRecord> listAudits(
             @RequestParam(value = "limit", defaultValue = "100") int limit,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.AUDIT_READ);
         if (limit <= 0 || limit > 1000) {
             throw new IllegalArgumentException("limit must be between 1 and 1000");
         }
@@ -411,7 +452,7 @@ public final class AegisIdAdminController {
     @GetMapping("/audits/operations/{operationId}")
     public AdminAuditRecord getAudit(@PathVariable String operationId,
                                      @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
-        verifyToken(token);
+        requireAccess(token, AdminPermission.AUDIT_READ);
         AdminAuditRecord record = auditRecorder.get(operationId);
         if (record == null) {
             throw new IllegalArgumentException(
@@ -420,10 +461,63 @@ public final class AegisIdAdminController {
         return record;
     }
 
-    private void verifyToken(String token) {
-        if (!tokenVerifier.verify(token)) {
-            throw new AdminAuthenticationException("invalid admin token");
+    /**
+     * 认证并检查读操作权限。
+     *
+     * <p>执行流程：安全管理器认证请求凭据 -> 返回服务端可信主体 ->
+     * 校验能力权限。认证失败映射 401，权限不足映射 403。</p>
+     */
+    private AdminPrincipal requireAccess(String token, AdminPermission permission) {
+        AdminPrincipal principal = securityManager.authenticate(token);
+        securityManager.requirePermission(principal, permission);
+        return principal;
+    }
+
+    /**
+     * 认证并检查写操作权限，同时记录被拒绝的高风险操作。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>认证请求凭据，得到服务端可信主体；</li>
+     *   <li>检查能力权限；</li>
+     *   <li>授权失败时写入 ACCESS_DENIED 审计并抛出 403 语义异常；</li>
+     *   <li>授权成功后返回主体，供业务审计使用。</li>
+     * </ol>
+     *
+     * <p>注意：这里先做授权，再校验请求字段。这样未授权调用不会暴露
+     * “请求格式是否正确”等细节，也不会在权限不足时触碰底层服务。</p>
+     */
+    private AdminPrincipal requireWriteAccess(String token,
+            AdminPermission permission, String sceneId, Integer slotId,
+            AdminOperationRequest request) {
+        AdminPrincipal principal = securityManager.authenticate(token);
+        try {
+            securityManager.requirePermission(principal, permission);
+        } catch (AdminAuthorizationException ex) {
+            recordAccessDenied(principal, permission, sceneId, slotId, ex);
+            throw ex;
         }
+        return principal;
+    }
+
+    /**
+     * 记录一次授权拒绝。
+     *
+     * <p>operationType 使用 {@code ACCESS_DENIED:<PERMISSION>}，让审计平台
+     * 能按权限点统计越权尝试。失败原因固定包含权限名，不记录请求体，避免
+     * 把敏感凭据或业务数据写入审计。</p>
+     */
+    private void recordAccessDenied(AdminPrincipal principal,
+            AdminPermission permission, String sceneId, Integer slotId,
+            AdminAuthorizationException ex) {
+        String reason = "authorization denied: " + permission.name();
+        auditRecorder.record(new AdminAuditRecord(
+                UUID.randomUUID().toString(),
+                "ACCESS_DENIED:" + permission.name(),
+                sceneId, slotId, principal.getUserId(),
+                principal.getSourceType(), reason,
+                AdminAuditStatus.FAILED, System.currentTimeMillis(),
+                ex.getMessage()));
     }
 
     /**
@@ -470,10 +564,12 @@ public final class AegisIdAdminController {
     private <T> AdminOperationResponse<T> execute(String operationType,
                                                   String sceneId, Integer slotId,
                                                   AdminOperationRequest request,
+                                                  AdminPrincipal principal,
                                                   AdminAction<T> action) {
         String operationId = UUID.randomUUID().toString();
         AdminAuditRecord submitted = new AdminAuditRecord(operationId, operationType,
-                sceneId, slotId, request.getOperator(), request.getReason(),
+                sceneId, slotId, principal.getUserId(),
+                principal.getSourceType(), request.getReason(),
                 AdminAuditStatus.SUBMITTED, System.currentTimeMillis(), null);
         auditRecorder.record(submitted);
         try {
