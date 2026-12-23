@@ -9,6 +9,12 @@ import com.meepio.middleware.aegis.id.core.intent.AllocationIntentStore;
 import com.meepio.middleware.aegis.id.core.intent.FileAllocationIntentStore;
 import com.meepio.middleware.aegis.id.core.intent.FileRangeAuthorizationIntentStore;
 import com.meepio.middleware.aegis.id.core.intent.RangeAuthorizationIntentStore;
+import com.meepio.middleware.aegis.id.core.reconcile.LoggingReconciliationAlertListener;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationAlertListener;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationJob;
+import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationTarget;
+import com.meepio.middleware.aegis.id.core.reconcile.ScheduledReconciliationService;
+import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.segment.DefaultSegmentAllocator;
 import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
 import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
@@ -22,11 +28,18 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.SmartLifecycle;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 /**
  * Aegis ID Spring Boot 自动装配。
@@ -147,4 +160,60 @@ public class AegisIdAutoConfiguration {
         service.recoverPendingAllocations();
         return service;
     }
+
+    /**
+     * 定时对账装配。
+     *
+     * <p>只有 backend 提供了 AegisIdAuthority 和 SegmentAllocator，且配置
+     * 显式开启并声明目标时才会生效。默认关闭，避免所有业务实例重复对账。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.reconciliation", name = "enabled",
+            havingValue = "true")
+    @ConditionalOnBean({AegisIdAuthority.class, SegmentAllocator.class})
+    public SegmentReconciler segmentReconciler(AegisIdAuthority authority,
+            SegmentAllocator allocator) {
+        return new SegmentReconciler(authority, allocator);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(ReconciliationAlertListener.class)
+    public ReconciliationAlertListener reconciliationAlertListener() {
+        return new LoggingReconciliationAlertListener();
+    }
+
+    @Bean(destroyMethod = "shutdown")
+    @ConditionalOnBean(SegmentReconciler.class)
+    public ScheduledExecutorService aegisIdReconciliationExecutor() {
+        return Executors.newSingleThreadScheduledExecutor(
+                new AegisIdReconciliationThreadFactory());
+    }
+
+    @Bean
+    @ConditionalOnBean(SegmentReconciler.class)
+    public ScheduledReconciliationService scheduledReconciliationService(
+            SegmentReconciler reconciler,
+            ReconciliationAlertListener listener,
+            AegisIdProperties properties,
+            @Qualifier("aegisIdReconciliationExecutor")
+            ScheduledExecutorService executor) {
+        AegisIdProperties.Reconciliation configuration = properties.getReconciliation();
+        configuration.validate();
+
+        List<ReconciliationTarget> targets = new ArrayList<ReconciliationTarget>();
+        for (AegisIdProperties.Target target : configuration.getTargets()) {
+            targets.add(ReconciliationTarget.of(target.getSceneId(), target.getSlotId()));
+        }
+        ReconciliationJob job = new ReconciliationJob(reconciler, listener, targets);
+        return new ScheduledReconciliationService(job, executor,
+                configuration.getInitialDelayMillis(), configuration.getPeriodMillis());
+    }
+
+    @Bean
+    @ConditionalOnBean(ScheduledReconciliationService.class)
+    public SmartLifecycle aegisIdReconciliationLifecycle(
+            ScheduledReconciliationService service) {
+        return new AegisIdReconciliationLifecycle(service);
+    }
+
 }

@@ -106,6 +106,29 @@
 - Boot 自动装配测试会真实绑定 `aegis.id.backend=MYBATIS_REDIS`，并验证默认 Socket
   执行器与自定义执行器的覆盖关系。
 
+### 微服务运行观测
+
+当前 starter 已实现：
+
+- Actuator `aegisId` 健康指示器：
+  - Boot 2 / Boot 3 引入 `spring-boot-actuator`，Boot 4 引入
+    `spring-boot-health` 时自动生效；
+  - starter 按 classpath 自动选择旧 Actuator 或 Boot 4 健康适配器；
+  - 只读探测，绝不调用 `nextId` 消耗号码；
+  - 可配置 scene + slot，读取 DB 槽状态和 Redis 安装状态；
+  - `FROZEN` / `CLOSED` 返回 `OUT_OF_SERVICE`，读取异常返回 `DOWN`；
+  - 未配置目标时仅报告 backend / mode / layout / consumer。
+- Micrometer 热路径指标：
+  - 宿主提供 `MeterRegistry` 时自动装饰 `AegisIdService`；
+  - `aegis.id.next.result{result=success|error}` 统计成功和失败；
+  - `aegis.id.next.duration` 统计本地 `nextId` 耗时；
+  - 未接入 Micrometer 的应用不受影响。
+- Boot 定时对账自动装配：
+  - 默认关闭，必须显式配置 scene + slot 目标；
+  - 支持首次延迟和固定延迟周期；
+  - 由 `SmartLifecycle` 启停，容器关闭时先取消任务再关闭线程池；
+  - 对账仍为只读，不自动冻结槽或提升 epoch。
+
 ### 管理控制面 API
 
 `aegis-id-admin` 已实现最小控制面 HTTP API：
@@ -148,7 +171,7 @@
 | mybatis | 11 个 H2 集成测试通过 |
 | redis | 6 个测试通过（含 Socket + RESP 协议测试） |
 | spring | 编译通过 |
-| spring-boot-starter | 3 个自动装配测试通过 |
+| spring-boot-starter | 6 个自动装配测试通过 |
 | admin | 13 个测试通过 |
 | example | 编译通过 |
 
@@ -211,12 +234,12 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 
 ### 对账与观测
 
-核心只读对账器、结构化报告、告警监听器和可调度 Job 已实现。尚未实现：
+核心只读对账器、结构化报告、告警监听器、可调度 Job 和 Boot 定时对账自动装配
+已实现。尚未实现：
 
-- Boot starter 中的定时对账自动装配；
 - 管理后台的对账报告页面；
 - 业务落库 ID 抽样对账；
-- Prometheus / 内部监控指标；
+- 对账任务执行次数、失败次数、最近报告时间等扩展指标；
 - 重复、跳号、停滞和恢复延迟报表；
 - 自动把 CRITICAL 转换成冻结动作的审批流。
 

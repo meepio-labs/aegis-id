@@ -7,6 +7,8 @@ import com.meepio.middleware.aegis.id.core.layout.IdMode;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -53,6 +55,24 @@ public class AegisIdProperties {
 
     /** Redis 连接配置，仅在 MYBATIS_REDIS 后端且未提供自定义执行器时生效。 */
     private Redis redis = new Redis();
+
+    /**
+     * 健康检查配置。
+     *
+     * <p>健康检查只做只读探测，绝不调用 nextId 消耗号码。若配置了 sceneId
+     * 和 slotId，会读取 DB 槽状态与 Redis 安装状态；未配置时只报告进程内
+     * 装配信息，适合本地开发或尚未初始化的场景。</p>
+     */
+    private Health health = new Health();
+
+    /**
+     * 定时对账配置。
+     *
+     * <p>默认关闭，原因是 LOCAL SDK 形态下每个业务实例都可能引入 starter；
+     * 如果默认开启，同一个 scene + slot 会被大量业务实例重复对账，放大 DB
+     * 和 Redis 压力。生产建议只在少量控制面实例或后续 REMOTE 服务中开启。</p>
+     */
+    private Reconciliation reconciliation = new Reconciliation();
 
     public IdMode getMode() {
         return mode;
@@ -124,6 +144,23 @@ public class AegisIdProperties {
 
     public void setRedis(Redis redis) {
         this.redis = redis == null ? new Redis() : redis;
+    }
+
+    public Health getHealth() {
+        return health;
+    }
+
+    public void setHealth(Health health) {
+        this.health = health == null ? new Health() : health;
+    }
+
+    public Reconciliation getReconciliation() {
+        return reconciliation;
+    }
+
+    public void setReconciliation(Reconciliation reconciliation) {
+        this.reconciliation = reconciliation == null
+                ? new Reconciliation() : reconciliation;
     }
 
     Path defaultIntentDirectory() {
@@ -217,6 +254,179 @@ public class AegisIdProperties {
 
         public void setReadTimeoutMillis(int readTimeoutMillis) {
             this.readTimeoutMillis = readTimeoutMillis;
+        }
+    }
+
+    /**
+     * Actuator 健康检查配置。
+     */
+    public static class Health {
+        /** 是否启用 Aegis ID 健康指示器；仅在 classpath 存在 Actuator 时生效。 */
+        private boolean enabled = true;
+
+        /**
+         * 只读探测的场景 ID。
+         *
+         * <p>为空表示不执行 DB / Redis 探测。生产 readiness 建议配置真实场景。</p>
+         */
+        private String sceneId;
+
+        /**
+         * 只读探测的槽 ID；必须与 sceneId 同时配置。
+         *
+         * <p>范围 0～255，由 V1_SLOT8_SEQ55 布局决定。</p>
+         */
+        private Integer slotId;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getSceneId() {
+            return sceneId;
+        }
+
+        public void setSceneId(String sceneId) {
+            this.sceneId = sceneId;
+        }
+
+        public Integer getSlotId() {
+            return slotId;
+        }
+
+        public void setSlotId(Integer slotId) {
+            this.slotId = slotId;
+        }
+
+        boolean hasTarget() {
+            return sceneId != null && !sceneId.trim().isEmpty() && slotId != null;
+        }
+
+        void validate() {
+            if (sceneId != null && sceneId.trim().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "aegis.id.health.scene-id must not be blank");
+            }
+            if (slotId != null && (slotId < 0 || slotId > 255)) {
+                throw new IllegalArgumentException(
+                        "aegis.id.health.slot-id must be between 0 and 255");
+            }
+            if ((sceneId == null || sceneId.trim().isEmpty()) != (slotId == null)) {
+                throw new IllegalArgumentException(
+                        "aegis.id.health.scene-id and slot-id must be configured together");
+            }
+        }
+    }
+
+    /**
+     * 定时对账配置。
+     */
+    public static class Reconciliation {
+        /**
+         * 是否开启定时对账。
+         *
+         * <p>开启前必须显式配置 targets，避免对全量未知场景做无边界扫描。</p>
+         */
+        private boolean enabled;
+
+        /** 首次执行延迟，单位毫秒；给应用启动和依赖初始化留出时间。 */
+        private long initialDelayMillis = 30000L;
+
+        /** 固定延迟执行间隔，单位毫秒；上一次结束后再等待该时间。 */
+        private long periodMillis = 60000L;
+
+        /** 显式对账目标；当前版本不自动扫描全部场景。 */
+        private List<Target> targets = new ArrayList<Target>();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public long getInitialDelayMillis() {
+            return initialDelayMillis;
+        }
+
+        public void setInitialDelayMillis(long initialDelayMillis) {
+            this.initialDelayMillis = initialDelayMillis;
+        }
+
+        public long getPeriodMillis() {
+            return periodMillis;
+        }
+
+        public void setPeriodMillis(long periodMillis) {
+            this.periodMillis = periodMillis;
+        }
+
+        public List<Target> getTargets() {
+            return targets;
+        }
+
+        public void setTargets(List<Target> targets) {
+            this.targets = targets == null
+                    ? new ArrayList<Target>() : new ArrayList<Target>(targets);
+        }
+
+        void validate() {
+            if (initialDelayMillis < 0) {
+                throw new IllegalArgumentException(
+                        "aegis.id.reconciliation.initial-delay-millis must not be negative");
+            }
+            if (periodMillis <= 0) {
+                throw new IllegalArgumentException(
+                        "aegis.id.reconciliation.period-millis must be positive");
+            }
+            if (enabled && targets.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "aegis.id.reconciliation.targets must not be empty when reconciliation is enabled");
+            }
+            for (Target target : targets) {
+                target.validate();
+            }
+        }
+    }
+
+    /** 单个 scene + slot 对账目标。 */
+    public static class Target {
+        /** 场景 ID。 */
+        private String sceneId;
+
+        /** 槽 ID；V1 布局有效范围 0～255。 */
+        private int slotId;
+
+        public String getSceneId() {
+            return sceneId;
+        }
+
+        public void setSceneId(String sceneId) {
+            this.sceneId = sceneId;
+        }
+
+        public int getSlotId() {
+            return slotId;
+        }
+
+        public void setSlotId(int slotId) {
+            this.slotId = slotId;
+        }
+
+        void validate() {
+            if (sceneId == null || sceneId.trim().isEmpty()) {
+                throw new IllegalArgumentException(
+                        "aegis.id.reconciliation.targets.scene-id must not be blank");
+            }
+            if (slotId < 0 || slotId > 255) {
+                throw new IllegalArgumentException(
+                        "aegis.id.reconciliation.targets.slot-id must be between 0 and 255");
+            }
         }
     }
 }
