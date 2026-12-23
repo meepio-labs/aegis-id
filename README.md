@@ -287,9 +287,11 @@ OPERATOR / ADMIN` 角色只是权限打包，公司 RBAC 可以在自定义安�
 `operator` 字段已废弃，不再参与权限判断，也不能伪造审计操作人。写权限不足
 会返回 403，并记录 `ACCESS_DENIED:<PERMISSION>` 审计。
 
-当前审计和对账执行记录默认保存在内存环形缓冲中，只用于演示和最小运维；生产
-必须替换为 DB 持久化存储。本模块已提供 SSO / RBAC 接入 SPI，但公司 SSO
-适配、审批流、审计导出和管理后台 UI 仍需宿主或平台侧实现。
+操作审计当前保存在内存环形缓冲中，只用于演示和最小运维；生产必须替换为
+持久化审计存储。对账执行记录在 `MYBATIS_REDIS` 后端会自动写入
+`id_reconciliation_execution` / `id_reconciliation_issue` 两张表，服务重启后
+仍可查询；`MEMORY` 后端仍使用内存实现。本模块已提供 SSO / RBAC 接入 SPI，
+但公司 SSO 适配、审批流、审计导出和管理后台 UI 仍需宿主或平台侧实现。
 
 DDL：
 
@@ -445,9 +447,9 @@ mvn -o test
 最近一次全量验证结果：
 
 - core：29 个测试（含对账器、执行记录、场景 / 槽查询与任务异常隔离）
-- mybatis：19 个 H2 集成测试（含严格连号事务语义和场景 / 槽查询）
+- mybatis：22 个 H2 集成测试（含严格连号、场景 / 槽查询和对账报告持久化）
 - redis：6 个测试，包含 Socket + RESP 协议测试
-- spring-boot-starter：7 个自动装配测试
+- spring-boot-starter：8 个自动装配测试（含 DB 对账存储和自定义存储覆盖）
 - registry-api：8 个注册中心 SPI 测试
 - server：8 个 REMOTE 数据面 / 注册生命周期测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
@@ -472,8 +474,8 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 官方适配器（当前有内置 Socket 最小适配器，但不支持连接池、Cluster、Sentinel）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表（当前仅提供 API，对账记录不持久化）
-- 管理后台 SSO / RBAC / 审批流和持久化审计
+- 管理后台 UI、业务落库抽样对账和重复 / 跳号 / 停滞报表（当前仅提供 API，对账记录已支持 DB 持久化）
+- 管理后台 SSO / RBAC / 审批流和持久化操作审计
 - 完整故障注入演练
 - gRPC 数据面、真实注册中心适配和注册中心断连 / 实例摘除演练
 

@@ -418,6 +418,12 @@ id:seq:{scene-slot}:alloc:<alloc_id>
 | `observed_status` | REQUESTED / ALLOCATED / CONSUMING / CLOSED / ABANDONED / UNCERTAIN |
 | `collected_at` | 采集时间 |
 
+#### `id_reconciliation_execution` / `id_reconciliation_issue`
+
+对账执行摘要与结构化差异明细。摘要表保存报告状态、耗时、健康结果和各级别
+数量；明细表保存 code、severity、期望值和观测值。两者必须同事务写入，服务
+重启后供管理后台查询与审计。它们是观测数据，不能参与恢复决策。
+
 ### 10.2 Redis 结构
 
 以槽为单位：

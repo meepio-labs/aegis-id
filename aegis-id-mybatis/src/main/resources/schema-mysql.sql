@@ -100,3 +100,39 @@ CREATE TABLE IF NOT EXISTS id_strict_sequence (
     CONSTRAINT ck_id_strict_status CHECK (status IN ('ACTIVE', 'CLOSED')),
     CONSTRAINT ck_id_strict_boundary CHECK (max_seq >= current_seq)
 );
+
+CREATE TABLE IF NOT EXISTS id_reconciliation_execution (
+    report_id CHAR(36) NOT NULL PRIMARY KEY,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NOT NULL,
+    started_at DATETIME(3) NOT NULL,
+    finished_at DATETIME(3) NOT NULL,
+    duration_millis BIGINT UNSIGNED NOT NULL,
+    execution_status VARCHAR(16) NOT NULL,
+    healthy TINYINT(1) NOT NULL,
+    critical TINYINT(1) NOT NULL,
+    info_count INT NOT NULL,
+    warn_count INT NOT NULL,
+    critical_count INT NOT NULL,
+    issue_count INT NOT NULL,
+    error_message VARCHAR(1000) NULL,
+    KEY idx_id_reconciliation_slot_time (scene_id, slot_id, started_at),
+    CONSTRAINT ck_id_reconciliation_status CHECK (
+        execution_status IN ('SUCCESS', 'FAILED'))
+);
+
+CREATE TABLE IF NOT EXISTS id_reconciliation_issue (
+    report_id CHAR(36) NOT NULL,
+    issue_seq SMALLINT UNSIGNED NOT NULL,
+    code VARCHAR(64) NOT NULL,
+    severity VARCHAR(16) NOT NULL,
+    message VARCHAR(1000) NOT NULL,
+    expected VARCHAR(512) NULL,
+    observed VARCHAR(512) NULL,
+    PRIMARY KEY (report_id, issue_seq),
+    CONSTRAINT fk_id_reconciliation_issue_report FOREIGN KEY (report_id)
+        REFERENCES id_reconciliation_execution (report_id)
+        ON DELETE CASCADE,
+    CONSTRAINT ck_id_reconciliation_severity CHECK (
+        severity IN ('INFO', 'WARN', 'CRITICAL'))
+);

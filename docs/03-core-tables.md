@@ -180,11 +180,66 @@
 - `max_seq` 不可回绕；达到上限后停止发号。
 - 该表不参与 slot、range、Redis 或 JVM 双缓冲链路。
 
-## 8. Redis 核心结构
+## 8. 对账执行记录表
+
+对账执行记录分为“执行摘要”和“差异明细”两张表。摘要表支撑管理后台分页
+列表；明细表只在查看单次报告时按 `report_id` 读取，避免列表查询拖出大字段。
+这两张表是审计观测数据，不是发号权威状态，禁止参与授权、恢复或 epoch
+提升决策。
+
+### 8.1 `id_reconciliation_execution`
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `report_id` | `VARCHAR(36)` | PK | 对账报告 ID |
+| `scene_id` | `VARCHAR(64)` | NOT NULL | 被对账场景 |
+| `slot_id` | `SMALLINT` | NOT NULL | 被对账逻辑槽 |
+| `started_at` | `DATETIME(3)` | NOT NULL | 执行开始时间 |
+| `finished_at` | `DATETIME(3)` | NOT NULL | 执行结束时间 |
+| `duration_millis` | `BIGINT` | NOT NULL | 执行耗时 |
+| `execution_status` | `VARCHAR(16)` | NOT NULL | `SUCCESS` / `FAILED` |
+| `healthy` | `BOOLEAN` | NOT NULL | 本次报告是否健康 |
+| `critical` | `BOOLEAN` | NOT NULL | 是否包含 CRITICAL 差异 |
+| `info_count` | `INT` | NOT NULL | INFO 差异数量 |
+| `warn_count` | `INT` | NOT NULL | WARN 差异数量 |
+| `critical_count` | `INT` | NOT NULL | CRITICAL 差异数量 |
+| `issue_count` | `INT` | NOT NULL | 差异总数 |
+| `error_message` | `VARCHAR(1000)` | NULL | 执行失败原因 |
+
+索引：
+
+- 主键：`report_id`
+- 查询索引：`(scene_id, slot_id, started_at)`
+
+### 8.2 `id_reconciliation_issue`
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `report_id` | `VARCHAR(36)` | PK + FK | 所属报告 |
+| `issue_seq` | `SMALLINT` | PK | 报告内差异顺序，从 0 开始 |
+| `code` | `VARCHAR(64)` | NOT NULL | 稳定差异码 |
+| `severity` | `VARCHAR(16)` | NOT NULL | `INFO` / `WARN` / `CRITICAL` |
+| `message` | `VARCHAR(1000)` | NOT NULL | 人类可读说明 |
+| `expected` | `VARCHAR(512)` | NULL | DB / 协议推导的期望值 |
+| `observed` | `VARCHAR(512)` | NULL | Redis / 观测数据的实际值 |
+
+索引与约束：
+
+- 主键：`(report_id, issue_seq)`
+- 外键：`report_id -> id_reconciliation_execution(report_id)`，`ON DELETE CASCADE`
+
+关键规则：
+
+- 摘要与差异必须同事务写入；重复记录同一 `report_id` 时先整体覆盖，再插入
+  最新结果。
+- `issue_count` 是快照值，不能在读取时用明细行数重新推导替代审计结论。
+- `healthy / critical` 只描述本次观测，不证明故障窗口内没有重复。
+
+## 9. Redis 核心结构
 
 Redis 不属于 DB 表，但与核心表强相关，单独列出。
 
-### 8.1 槽状态 Hash
+### 9.1 槽状态 Hash
 
 Key：
 
@@ -207,7 +262,7 @@ id:seq:{scene-slot}:state
 | `status` | bucket 状态 |
 | `updated_at` | 更新时间 |
 
-### 8.2 小批领取结果 Hash
+### 9.2 小批领取结果 Hash
 
 Key：
 
@@ -234,7 +289,7 @@ id:seq:{scene-slot}:alloc:<alloc_id>
 - 禁止使用整个 scene 共享 hash tag。
 - Redis cursor 与 alloc 结果是有效代次内执行态，可能因异步复制回退，不能作为跨故障权威。
 
-## 9. 最小核心表集合
+## 10. 最小核心表集合
 
 最小实现必须包含：
 
@@ -247,3 +302,6 @@ id:seq:{scene-slot}:alloc:<alloc_id>
 `id_alloc_observation` 可在第一版以日志或旁路表实现，但对账和事故解释要求上线前具备。
 
 严格连号模式使用第 7 节的独立表和事务绑定契约，不参与上述通用号段表。
+
+对账执行记录表属于审计观测层，不进入最小正确性表集合；启用 DB 持久化报告时
+必须随业务 DDL 一并创建。

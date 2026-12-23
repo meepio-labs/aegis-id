@@ -116,8 +116,12 @@
   避免 ScheduledExecutorService 周期任务被静默取消。
 - `ReconciliationExecutionRecord` 保存一次执行的状态、耗时、健康结果、差异数量
   和结构化差异，用于管理后台查询和事后审计。
-- `ReconciliationReportStore` 提供执行记录写入和查询 SPI，内置容量受限的内存
-  环形缓冲；重启后不保留历史。
+- `ReconciliationReportStore` 提供执行记录写入和查询 SPI：
+  - `MEMORY` / 测试场景使用容量受限的内存环形缓冲；
+  - `MYBATIS_REDIS` 且提供 MyBatis 会话和事务管理器时，自动装配
+    `MyBatisReconciliationReportStore`，摘要与差异同事务写入 DB；
+  - 同一 `report_id` 重复写入保持覆盖语义；查询支持场景、槽和状态过滤；
+  - 应用自定义存储 Bean 仍然优先。
 - `ReconciliationMetrics` 提供执行结果、差异级别和耗时指标 SPI。
 - `ScheduledReconciliationService` 提供幂等 start / stop 和固定延迟调度，
   不拥有线程池生命周期。
@@ -140,6 +144,8 @@
 - 用户自定义 Bean 可覆盖默认实现。
 - Boot 自动装配测试会真实绑定 `aegis.id.backend=MYBATIS_REDIS`，并验证默认 Socket
   执行器与自定义执行器的覆盖关系。
+- 开启定时对账时，`MYBATIS_REDIS` 自动优先使用 DB 持久化报告存储；
+  `MEMORY` 后端继续使用内存报告存储。
 
 ### 微服务运行观测
 
@@ -344,7 +350,6 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 
 - 管理后台的对账报告页面；
 - 业务落库 ID 抽样对账；
-- 对账执行记录的 DB 持久化（当前为进程内容量受限存储）；
 - 重复、跳号、停滞和恢复延迟报表；
 - 自动把 CRITICAL 转换成冻结动作的审批流。
 
@@ -398,7 +403,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 1. 提供并压测真实 Redis 客户端适配器。
 2. 用真实 Redis 验证 Lua 脚本和 Cluster hash tag。
 3. 完成入口隔离编排和从 DB_ONLY 恢复 NORMAL 的受控流程。
-4. 实现管理后台 UI、对账记录持久化和生产级告警报表。
+4. 实现管理后台 UI 和生产级重复、跳号、停滞、恢复延迟报表。
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。

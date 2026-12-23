@@ -121,6 +121,49 @@ public final class ReconciliationExecutionRecord {
                 Collections.<ReconciliationIssue>emptyList(), errorMessage);
     }
 
+    /**
+     * 从持久化存储恢复一条完整执行记录。
+     *
+     * <p>DB / 审计平台在读取记录时会拿到已拆开的摘要与差异明细。
+     * 该工厂把它们重新组装成不可变领域对象，供管理后台和指标层使用。</p>
+     *
+     * @param reportId 报告 ID
+     * @param sceneId 场景 ID
+     * @param slotId 槽 ID
+     * @param startedAtMillis 开始时间
+     * @param finishedAtMillis 结束时间
+     * @param status 执行状态
+     * @param healthy 是否健康
+     * @param critical 是否包含严重差异
+     * @param infoCount INFO 差异数量
+     * @param warnCount WARN 差异数量
+     * @param criticalCount CRITICAL 差异数量
+     * @param issues 结构化差异明细
+     * @param errorMessage 失败原因
+     * @return 不可变执行记录
+     */
+    public static ReconciliationExecutionRecord restore(String reportId,
+            String sceneId, int slotId, long startedAtMillis, long finishedAtMillis,
+            ReconciliationExecutionStatus status, boolean healthy, boolean critical,
+            int infoCount, int warnCount, int criticalCount,
+            List<ReconciliationIssue> issues, String errorMessage) {
+        if (reportId == null || reportId.trim().isEmpty()) {
+            throw new IllegalArgumentException("reportId must not be blank");
+        }
+        if (sceneId == null || sceneId.trim().isEmpty()) {
+            throw new IllegalArgumentException("sceneId must not be blank");
+        }
+        if (status == null) {
+            throw new IllegalArgumentException("status must not be null");
+        }
+        if (issues == null) {
+            issues = Collections.emptyList();
+        }
+        return new ReconciliationExecutionRecord(reportId, sceneId, slotId,
+                startedAtMillis, finishedAtMillis, status, healthy, critical,
+                infoCount, warnCount, criticalCount, issues, errorMessage);
+    }
+
     public String getReportId() {
         return reportId;
     }

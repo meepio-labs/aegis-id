@@ -23,6 +23,7 @@ import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
 import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
 import com.meepio.middleware.aegis.id.core.service.LayeredAegisIdService;
 import com.meepio.middleware.aegis.id.mybatis.MyBatisAegisIdAuthority;
+import com.meepio.middleware.aegis.id.mybatis.MyBatisReconciliationReportStore;
 import org.springframework.beans.factory.ObjectProvider;
 import com.meepio.middleware.aegis.id.redis.RedisScriptExecutor;
 import com.meepio.middleware.aegis.id.redis.RedisSegmentStore;
@@ -186,10 +187,36 @@ public class AegisIdAutoConfiguration {
     }
 
     /**
+     * MYBATIS_REDIS 模式下的 DB 持久化对账执行记录存储。
+     *
+     * <p>装配流程：</p>
+     * <ol>
+     *   <li>定时对账已开启，容器中存在 {@link SegmentReconciler}；</li>
+     *   <li>分层后端使用宿主应用的 MyBatis 会话和事务管理器；</li>
+     *   <li>摘要与差异明细在同一事务内写入，服务重启后仍可查询。</li>
+     * </ol>
+     *
+     * <p>该 Bean 必须声明在内存实现之前，才能在两者条件都满足时优先选择
+     * DB 版本；应用自定义 {@link ReconciliationReportStore} 时仍然优先。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id", name = "backend",
+            havingValue = "MYBATIS_REDIS")
+    @ConditionalOnBean({SegmentReconciler.class, SqlSessionTemplate.class,
+            PlatformTransactionManager.class})
+    @ConditionalOnMissingBean(ReconciliationReportStore.class)
+    public ReconciliationReportStore mybatisReconciliationReportStore(
+            SqlSessionTemplate sqlSessionTemplate,
+            PlatformTransactionManager transactionManager) {
+        return new MyBatisReconciliationReportStore(sqlSessionTemplate,
+                new TransactionTemplate(transactionManager));
+    }
+
+    /**
      * 默认内存对账执行记录存储。
      *
-     * <p>仅在定时对账开启时创建，避免未使用对账的应用额外持有状态。
-     * 生产应用可以提供自己的 ReconciliationReportStore Bean，本实现退让。</p>
+     * <p>仅在定时对账开启且没有 DB 或应用自定义实现时创建，避免未使用
+     * 对账的应用额外持有状态。MEMORY 后端和测试场景使用该实现。</p>
      */
     @Bean
     @ConditionalOnBean(SegmentReconciler.class)

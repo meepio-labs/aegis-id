@@ -6,12 +6,14 @@ import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.layout.IdLayout;
 import com.meepio.middleware.aegis.id.core.layout.IdMode;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationMetrics;
+import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.segment.DefaultSegmentAllocator;
 import com.meepio.middleware.aegis.id.core.segment.InMemoryAtomicSegmentStore;
 import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
 import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
+import com.meepio.middleware.aegis.id.mybatis.MyBatisReconciliationReportStore;
 import com.meepio.middleware.aegis.id.redis.InMemoryRedisScriptExecutor;
 import com.meepio.middleware.aegis.id.redis.SocketRedisScriptExecutor;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -28,6 +30,7 @@ import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.support.EncodedResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -203,10 +206,37 @@ public class AegisIdAutoConfigurationTest {
                 "aegis.id.reconciliation.targets[0].slot-id=3");
 
         assertNotNull(context.getBean(SegmentReconciler.class));
-        assertNotNull(context.getBean(ReconciliationReportStore.class));
+        ReconciliationReportStore reportStore =
+                context.getBean(ReconciliationReportStore.class);
+        assertTrue(reportStore instanceof MyBatisReconciliationReportStore);
         assertTrue(context.getBean(
                 com.meepio.middleware.aegis.id.core.reconcile.ScheduledReconciliationService.class)
                 .isStarted());
+    }
+
+    /**
+     * 验证宿主自定义对账报告存储优先于自动装配的 DB 存储。
+     *
+     * <p>平台允许把报告写入审计库、数仓或公司统一观测平台。自动装配不能
+     * 因为检测到 MyBatis 就强行覆盖宿主实现。</p>
+     */
+    @Test
+    public void shouldKeepCustomReconciliationReportStoreWhenHostProvidesOne() {
+        context = run(CustomReconciliationStoreConfiguration.class,
+                "aegis.id.backend=MYBATIS_REDIS",
+                "aegis.id.consumer=starter-custom-report-test",
+                "aegis.id.intent-directory=" + System.getProperty("java.io.tmpdir")
+                        + "/aegis-id-starter-custom-report-test-intents",
+                "aegis.id.reconciliation.enabled=true",
+                "aegis.id.reconciliation.initial-delay-millis=3600000",
+                "aegis.id.reconciliation.period-millis=3600000",
+                "aegis.id.reconciliation.targets[0].scene-id=layered-order",
+                "aegis.id.reconciliation.targets[0].slot-id=3");
+
+        ReconciliationReportStore reportStore =
+                context.getBean(ReconciliationReportStore.class);
+
+        assertTrue(reportStore instanceof InMemoryReconciliationReportStore);
     }
 
     /**
@@ -419,6 +449,22 @@ public class AegisIdAutoConfigurationTest {
             } finally {
                 connection.close();
             }
+        }
+    }
+
+    /**
+     * 复用真实 MyBatis / H2 环境，同时显式提供自定义报告存储。
+     *
+     * <p>这里的内存存储只是占位，用于验证覆盖顺序；生产语义上它代表
+     * 宿主接入的审计平台适配器。</p>
+     */
+    @Configuration
+    @ImportAutoConfiguration(AegisIdAutoConfiguration.class)
+    @Import(MybatisRedisTestConfiguration.class)
+    static class CustomReconciliationStoreConfiguration {
+        @Bean
+        public ReconciliationReportStore customReconciliationReportStore() {
+            return new InMemoryReconciliationReportStore(10);
         }
     }
 }
