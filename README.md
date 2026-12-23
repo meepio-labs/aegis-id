@@ -2,6 +2,17 @@
 
 Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基线。当前版本目标是先落地可测试的协议骨架，而不是宣称生产完备。
 
+## 仓库信息
+
+- GitHub 组织：[meepio-labs](https://github.com/meepio-labs)
+- 仓库地址：[meepio-labs/aegis-id](https://github.com/meepio-labs/aegis-id)
+- 默认分支：`main`
+- 合并策略：`main` 受分支保护，禁止直接推送、强推和删除；所有变更必须通过
+  Pull Request，至少获得 1 个批准并解决全部会话后才能合并
+- 贡献流程：见 [CONTRIBUTING.md](CONTRIBUTING.md)
+- 安全问题：见 [SECURITY.md](SECURITY.md)
+- 使用支持：见 [SUPPORT.md](SUPPORT.md)
+
 ## 方案定位
 
 当前实现的通用模式为 `UNIQUE_TREND`：

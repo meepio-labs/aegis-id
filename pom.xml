@@ -11,6 +11,22 @@
     <name>Aegis ID Parent</name>
     <description>Distributed ID generation platform based on Leaf-segment style slot encoding.</description>
 
+    <organization>
+        <name>Meepio Labs</name>
+        <url>https://github.com/meepio-labs</url>
+    </organization>
+
+    <issueManagement>
+        <system>GitHub Issues</system>
+        <url>https://github.com/meepio-labs/aegis-id/issues</url>
+    </issueManagement>
+
+    <scm>
+        <connection>scm:git:https://github.com/meepio-labs/aegis-id.git</connection>
+        <developerConnection>scm:git:git@github.com:meepio-labs/aegis-id.git</developerConnection>
+        <url>https://github.com/meepio-labs/aegis-id</url>
+    </scm>
+
     <properties>
         <java.version>8</java.version>
         <maven.compiler.release>8</maven.compiler.release>
@@ -21,6 +37,13 @@
         <mybatis-spring.version>2.1.2</mybatis-spring.version>
         <logback.version>1.2.13</logback.version>
         <junit.version>4.13.2</junit.version>
+        <!--
+            默认构建目录仍使用 Maven 标准的 target/。boot-3 / boot-4 profile
+            会覆盖为独立目录，避免在同一台机器上切换 Spring 大版本后复用
+            旧 class 文件（例如 Spring 5 与 Spring 7 的部分 API 返回类型不同，
+            会导致 NoSuchMethodError 而不是编译错误）。
+        -->
+        <aegis.build.directory>target</aegis.build.directory>
         <!--
             管理后台的 MockMvc 测试需要 Servlet API。生产应用由 Web 容器提供，
             因此 admin 模块只在 test scope 引入；Boot 2 使用 javax，Boot 3/4
@@ -90,6 +113,8 @@
             4. 每个版本的 Spring Framework 与 mybatis-spring 组合必须一起切换，
                不能只覆盖 spring-boot.version，否则 dependencyManagement 中的
                BOM 可能出现主次版本不匹配。
+            5. 每个 profile 使用独立构建目录，支持在同一工作区连续执行矩阵；
+               这不是业务逻辑配置，只用于避免跨 Spring 版本的旧字节码复用。
         -->
         <profile>
             <id>boot-3</id>
@@ -103,6 +128,7 @@
                 <servlet-api.groupId>jakarta.servlet</servlet-api.groupId>
                 <servlet-api.artifactId>jakarta.servlet-api</servlet-api.artifactId>
                 <servlet-api.version>6.0.0</servlet-api.version>
+                <aegis.build.directory>target-boot-3</aegis.build.directory>
             </properties>
         </profile>
         <profile>
@@ -117,11 +143,17 @@
                 <servlet-api.groupId>jakarta.servlet</servlet-api.groupId>
                 <servlet-api.artifactId>jakarta.servlet-api</servlet-api.artifactId>
                 <servlet-api.version>6.1.0</servlet-api.version>
+                <aegis.build.directory>target-boot-4</aegis.build.directory>
             </properties>
         </profile>
     </profiles>
 
     <build>
+        <!--
+            Maven 的 build directory 会被子模块继承。通过 profile 覆盖
+            aegis.build.directory，可以让 Boot 2/3/4 的编译产物天然隔离。
+        -->
+        <directory>${aegis.build.directory}</directory>
         <pluginManagement>
             <plugins>
                 <plugin>
