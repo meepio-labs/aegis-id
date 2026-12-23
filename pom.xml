@@ -60,6 +60,8 @@
         <module>aegis-id-redis</module>
         <module>aegis-id-spring</module>
         <module>aegis-id-spring-boot-starter</module>
+        <module>aegis-id-registry-api</module>
+        <module>aegis-id-server</module>
         <module>aegis-id-admin</module>
         <module>aegis-id-example</module>
     </modules>

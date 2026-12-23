@@ -36,6 +36,8 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-redis` | Redis Lua 原子 install / allocate / get，内置 Socket + RESP 最小执行器，并支持自定义客户端适配 |
 | `aegis-id-spring` | 纯 Spring 装配 |
 | `aegis-id-spring-boot-starter` | Spring Boot 2 / 3 / 4 自动装配 |
+| `aegis-id-registry-api` | 注册中心中性 SPI：实例模型、注册客户端、端点选择器和内存 / 轮询实现 |
+| `aegis-id-server` | 最小 REMOTE HTTP 数据面服务，可复用 starter 并注册到自定义注册中心 |
 | `aegis-id-admin` | 最小管理控制面 HTTP API：状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账和操作审计 |
 | `aegis-id-example` | 内存模式示例应用 |
 
@@ -279,6 +281,52 @@ V1 序列宽度为 55 bit，超过 JavaScript / Lua number 的 `2^53` 安全范�
 
 不要在适配器中把边界转换为 `double` 或 JavaScript number。跨语言 API 返回 64 位 ID 时，超过 `2^53` 应使用字符串。
 
+## REMOTE 服务与注册中心 SPI
+
+`aegis-id-server` 提供最小 HTTP 数据面，默认关闭。它复用宿主应用中已有的
+`AegisIdService`，不创建额外权威状态：
+
+```yaml
+aegis:
+  id:
+    server:
+      enabled: true
+      token: change-me
+      registry:
+        enabled: true
+        service-name: aegis-id-server
+        host: 10.0.0.1
+        port: 8080
+        protocol: HTTP
+```
+
+数据面接口：
+
+```http
+GET /api/v1/scenes/{sceneId}/slots/{slotId}/next-id
+X-Aegis-Server-Token: change-me
+```
+
+返回示例：
+
+```json
+{
+  "sceneId": "order",
+  "slotId": 3,
+  "id": "108086391056891904",
+  "generatedAtMillis": 1760000000000
+}
+```
+
+ID 固定以字符串返回，避免 JavaScript / Lua 超过 `2^53` 后丢精度。鉴权失败返回
+401，发号冲突和槽不可分配返回 409。
+
+注册中心通过 `aegis-id-registry-api` 适配。该模块是纯 Java 8 SPI，不依赖 Spring、
+Spring Cloud、Nacos、Eureka 或 Consul。宿主应用提供 `ServiceRegistryClient` Bean
+并开启 `aegis.id.server.registry.enabled` 后，`SmartLifecycle` 会在启动时注册实例、
+优雅停止时反注册。当前提供内存注册客户端和带失败冷却的轮询选择器，真实自研注册
+中心适配待注册协议冻结后独立成模块。
+
 ## 构建
 
 ```bash
@@ -297,6 +345,8 @@ mvn -o test
 - mybatis：11 个 H2 集成测试
 - redis：6 个测试，包含 Socket + RESP 协议测试
 - spring-boot-starter：7 个自动装配测试
+- registry-api：8 个注册中心 SPI 测试
+- server：8 个 REMOTE 数据面 / 注册生命周期测试
 - admin：15 个管理控制面测试
 - example：编译通过
 
@@ -320,6 +370,9 @@ mvn -o test
 - 管理后台 SSO / RBAC / 审批流和持久化审计
 - `STRICT_CONTIGUOUS` 独立串行链路
 - 完整故障注入演练
-- `REMOTE` 独立服务形态和注册中心适配
+- REMOTE 客户端 SDK、gRPC 数据面、真实注册中心适配和注册中心断连 / 实例摘除演练
+
+当前已提供最小 REMOTE HTTP 数据面和注册中心中性 SPI，但它还不是完整服务化形态；
+生产使用前仍需补充客户端 SDK、真实注册中心适配、探活策略和优雅下线演练。
 
 不要将当前版本直接作为生产唯一性承诺上线。上线前必须先完成实现状态文档中的故障演练和真实 Redis / Cluster 验证。
