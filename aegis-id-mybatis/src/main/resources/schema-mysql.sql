@@ -182,3 +182,36 @@ CREATE TABLE IF NOT EXISTS id_admin_approval_record (
     CONSTRAINT ck_id_admin_approval_status CHECK (
         status IN ('PENDING', 'APPROVED', 'REJECTED', 'CANCELED', 'CONSUMED'))
 );
+
+CREATE TABLE IF NOT EXISTS id_admin_incident_record (
+    event_id CHAR(36) NOT NULL,
+    source_type VARCHAR(64) NOT NULL,
+    source_fingerprint CHAR(64) NOT NULL,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NOT NULL,
+    severity VARCHAR(8) NOT NULL,
+    critical_codes VARCHAR(1000) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    summary VARCHAR(1000) NOT NULL,
+    recommended_approval_type VARCHAR(64) NOT NULL,
+    recommendation_reason VARCHAR(512) NOT NULL,
+    ticket_id VARCHAR(128) NULL,
+    ticket_url VARCHAR(512) NULL,
+    ticket_status VARCHAR(16) NOT NULL,
+    ticket_error VARCHAR(512) NULL,
+    created_at_millis BIGINT UNSIGNED NOT NULL,
+    updated_at_millis BIGINT UNSIGNED NOT NULL,
+    recorded_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (event_id),
+    KEY idx_id_admin_incident_created (created_at_millis),
+    KEY idx_id_admin_incident_scene_status (scene_id, status, created_at_millis),
+    KEY idx_id_admin_incident_slot (scene_id, slot_id, created_at_millis),
+    CONSTRAINT uq_id_admin_incident_fingerprint UNIQUE (source_fingerprint),
+    CONSTRAINT ck_id_admin_incident_severity CHECK (
+        severity IN ('P0', 'P1', 'P2')),
+    CONSTRAINT ck_id_admin_incident_status CHECK (
+        status IN ('OPEN', 'PROCESSING', 'CLOSED')),
+    CONSTRAINT ck_id_admin_incident_ticket_status CHECK (
+        ticket_status IN ('NONE', 'LINKED', 'FAILED'))
+);

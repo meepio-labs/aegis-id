@@ -177,3 +177,42 @@ CREATE INDEX IF NOT EXISTS idx_id_admin_approval_scene_status
 
 CREATE INDEX IF NOT EXISTS idx_id_admin_approval_requester
     ON id_admin_approval_record (requester_id, created_at_millis);
+
+CREATE TABLE IF NOT EXISTS id_admin_incident_record (
+    event_id VARCHAR(36) NOT NULL,
+    source_type VARCHAR(64) NOT NULL,
+    source_fingerprint VARCHAR(64) NOT NULL,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id SMALLINT NOT NULL,
+    severity VARCHAR(8) NOT NULL,
+    critical_codes VARCHAR(1000) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    title VARCHAR(255) NOT NULL,
+    summary VARCHAR(1000) NOT NULL,
+    recommended_approval_type VARCHAR(64) NOT NULL,
+    recommendation_reason VARCHAR(512) NOT NULL,
+    ticket_id VARCHAR(128),
+    ticket_url VARCHAR(512),
+    ticket_status VARCHAR(16) NOT NULL,
+    ticket_error VARCHAR(512),
+    created_at_millis BIGINT NOT NULL,
+    updated_at_millis BIGINT NOT NULL,
+    recorded_at TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (event_id),
+    CONSTRAINT uq_id_admin_incident_fingerprint UNIQUE (source_fingerprint),
+    CONSTRAINT ck_id_admin_incident_severity CHECK (
+        severity IN ('P0', 'P1', 'P2')),
+    CONSTRAINT ck_id_admin_incident_status CHECK (
+        status IN ('OPEN', 'PROCESSING', 'CLOSED')),
+    CONSTRAINT ck_id_admin_incident_ticket_status CHECK (
+        ticket_status IN ('NONE', 'LINKED', 'FAILED'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_id_admin_incident_created
+    ON id_admin_incident_record (created_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_admin_incident_scene_status
+    ON id_admin_incident_record (scene_id, status, created_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_admin_incident_slot
+    ON id_admin_incident_record (scene_id, slot_id, created_at_millis);

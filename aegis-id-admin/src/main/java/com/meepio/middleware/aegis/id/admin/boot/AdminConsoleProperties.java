@@ -57,6 +57,9 @@ public class AdminConsoleProperties {
     /** 定时对账 CRITICAL 自动止血配置。 */
     private AutoFreeze autoFreeze = new AutoFreeze();
 
+    /** 平台事件中心配置。 */
+    private Incident incident = new Incident();
+
     /** 管理后台安全配置。 */
     private Security security = new Security();
 
@@ -104,6 +107,14 @@ public class AdminConsoleProperties {
         return autoFreeze;
     }
 
+    public Incident getIncident() {
+        return incident;
+    }
+
+    public void setIncident(Incident incident) {
+        this.incident = incident == null ? new Incident() : incident;
+    }
+
     public void setAutoFreeze(AutoFreeze autoFreeze) {
         this.autoFreeze = autoFreeze == null ? new AutoFreeze() : autoFreeze;
     }
@@ -143,6 +154,7 @@ public class AdminConsoleProperties {
             throw new IllegalStateException(
                     "aegis.id.admin.approval-capacity must be positive");
         }
+        incident.validateForEnabled();
         security.validateForEnabled(this);
     }
 
@@ -278,6 +290,50 @@ public class AdminConsoleProperties {
 
         public void setEnabled(boolean enabled) {
             this.enabled = enabled;
+        }
+    }
+
+    /**
+     * 平台事件中心配置。
+     *
+     * <p>事件中心默认开启，因为 CRITICAL 对账必须留下 P0 证据；关闭后
+     * 仅适合测试环境或已接入外部事件平台的特殊部署。容量只影响内存
+     * 存储，MyBatis 持久化实现不受该值限制。</p>
+     */
+    public static class Incident {
+
+        /**
+         * 是否启用 CRITICAL 事件创建。
+         *
+         * <p>生产环境不建议关闭。关闭后 P0 差异仍会触发自动冻结和告警，
+         * 但事件列表没有可追踪的处理状态与恢复建议。</p>
+         */
+        private boolean enabled = true;
+
+        /** 内存事件存储容量；容量满时拒绝新事件，而不是淘汰历史证据。 */
+        private int capacity = 1000;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getCapacity() {
+            return capacity;
+        }
+
+        public void setCapacity(int capacity) {
+            this.capacity = capacity;
+        }
+
+        private void validateForEnabled() {
+            if (enabled && capacity <= 0) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.incident.capacity must be positive");
+            }
         }
     }
 }

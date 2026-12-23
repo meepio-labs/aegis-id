@@ -1,6 +1,7 @@
 package com.meepio.middleware.aegis.id.admin.boot;
 
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdIncidentController;
 import com.meepio.middleware.aegis.id.admin.security.AdminPermission;
 import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
 import com.meepio.middleware.aegis.id.admin.security.AdminRole;
@@ -14,6 +15,11 @@ import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
 import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.approval.InMemoryAdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.approval.MyBatisAdminApprovalStore;
+import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentService;
+import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncidentListener;
+import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -125,6 +131,46 @@ public class AegisIdAdminAutoConfigurationTest {
                 "--aegis.id.admin.token=test-token");
 
         assertNotNull(context.getBean(CriticalReconciliationFreezeListener.class));
+    }
+
+    /**
+     * 管理后台开启时，事件中心默认可用。
+     *
+     * <p>事件中心默认开启是产品语义：CRITICAL 对账必须留下 P0 证据和恢复
+     * 建议。这里验证事件存储、事件服务、自动监听器和独立 HTTP 控制器都完成
+     * 装配，避免上线后才发现“有对账、无事件”的断层。</p>
+     */
+    @Test
+    public void shouldCreateIncidentCenterByDefaultWhenAdminEnabled() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        assertTrue(context.getBean(AdminIncidentStore.class)
+                instanceof InMemoryAdminIncidentStore);
+        assertNotNull(context.getBean(AdminIncidentService.class));
+        assertNotNull(context.getBean(
+                CriticalReconciliationIncidentListener.class));
+        assertNotNull(context.getBean(AegisIdIncidentController.class));
+    }
+
+    /**
+     * 显式关闭事件中心只适合演练或测试环境。
+     *
+     * <p>关闭后 CRITICAL 仍会自动冻结槽，但不再生成 P0 事件、恢复建议和
+     * 工单联动。该开关不能失效，否则测试环境行为会意外进入生产。</p>
+     */
+    @Test
+    public void shouldDisableIncidentCenterWhenConfigured() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token",
+                "--aegis.id.admin.incident.enabled=false");
+
+        try {
+            context.getBean(AdminIncidentService.class);
+            fail("incident center must not be created when disabled");
+        } catch (Exception expected) {
+            // expected: BeanFactory 会抛 NoSuchBeanDefinitionException。
+        }
     }
 
     /**
@@ -275,6 +321,27 @@ public class AegisIdAdminAutoConfigurationTest {
         AdminApprovalStore store = context.getBean(AdminApprovalStore.class);
 
         assertTrue(store instanceof MyBatisAdminApprovalStore);
+    }
+
+    /**
+     * 宿主提供 MyBatis 基础设施时，P0 事件证据必须持久化。
+     *
+     * <p>事件是 CRITICAL 差异的结构化证据。如果装配层静默退回内存实现，
+     * 服务重启后事件列表为空，但冻结动作和工单链接都无法复盘。该测试用于
+     * 防止这类证据丢失。</p>
+     */
+    @Test
+    public void shouldUseMyBatisIncidentStoreWhenInfrastructureExists()
+            throws Exception {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, MyBatisConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        AdminIncidentStore store = context.getBean(AdminIncidentStore.class);
+
+        assertTrue(store instanceof MyBatisAdminIncidentStore);
     }
 
     private ConfigurableApplicationContext run(String... properties) {

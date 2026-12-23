@@ -272,6 +272,18 @@
 - 创建场景、创建槽、关闭场景。
 - 冻结槽、恢复槽和提升 DB_ONLY。
 - 定时对账 CRITICAL 自动冻结监听器，并把审计 operator 记录为系统账号。
+- CRITICAL 事件中心：
+  - 定时对账发现 CRITICAL 时自动创建 P0 事件；
+  - 使用 `RECONCILIATION|sceneId|slotId|checkedAtMillis` 的 SHA-256 来源指纹幂等；
+  - 事件状态机为 `OPEN / PROCESSING / CLOSED`；
+  - 推荐审批类型为 `MANUAL_REVIEW / PROMOTE_DB_ONLY / RESUME_SLOT`，只展示不执行；
+  - 提供事件列表、详情、接手和关闭 API，列表支持 `limit / sceneId / slotId /
+    status / severity` 过滤；
+  - 接手与关闭分别要求 `INCIDENT_ACK / INCIDENT_RESOLVE` 权限并写审计；
+  - 支持 `AdminIncidentStore` SPI；有 MyBatis 基础设施时写入
+    `id_admin_incident_record`，无 DB 时退回容量受控内存实现；
+  - 外部工单通过 `AdminIncidentTicketPublisher` SPI best-effort 联动，失败可重放补发，
+    `CLOSED` 后不再补发。
 - 单槽只读对账；未装配 `SegmentReconciler` 时返回 503，不伪造健康报告。
 - 业务落库 ID 抽样对账；宿主提供 `BusinessIdSampleReader` 时自动装配，
   未提供 reconciler 时返回 503。
@@ -377,17 +389,20 @@
 
 | 模块 | 结果 |
 | --- | --- |
-| core | 37 个测试通过（含业务 ID 抽样对账） |
+| core | 41 个测试通过（含业务 ID 抽样对账、执行记录、场景 / 槽查询、多监听器异常隔离与任务异常隔离） |
 | mybatis | 22 个 H2 集成测试通过（含严格连号事务语义、场景 / 槽查询和报告持久化） |
 | redis | 6 个测试通过（含 Socket + RESP 协议测试） |
+| redis-jedis | 5 个自动装配与执行器测试通过 |
+| redis-lettuce | 4 个自动装配与执行器测试通过 |
+| redis-redisson | 4 个自动装配与执行器测试通过 |
 | spring | 编译通过 |
-| spring-boot-starter | 8 个自动装配测试通过 |
+| spring-boot-starter | 9 个自动装配测试通过（含 DB 对账存储、自定义存储覆盖和全量对账监听器组合） |
 | drill | 6 个协议故障演练通过 |
 | registry-api | 8 个测试通过 |
 | server | 8 个测试通过 |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
-| admin | 54 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计和 CSV 导出） |
+| admin | 101 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结和事件中心） |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -472,7 +487,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 - 管理后台的对账报告页面；
 - 业务抽样对账报告的持久化和独立检索；
 - 重复、跳号、停滞和恢复延迟报表；
-- CRITICAL 冻结后的自动事件创建、恢复审批单推荐和外部工单联动。
+- 事件中心页面、Runbook 时间线页面和业务补偿工单的自动编排。
 
 ### 管理后台 UI 与生产级权限
 
