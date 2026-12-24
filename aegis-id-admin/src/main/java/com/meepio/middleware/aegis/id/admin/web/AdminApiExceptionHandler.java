@@ -74,6 +74,15 @@ public final class AdminApiExceptionHandler {
         return new ErrorResponse("STRICT_CONTIGUOUS_UNAVAILABLE", ex.getMessage());
     }
 
+    @ExceptionHandler(AdminObservationAlertUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    @ResponseBody
+    public ErrorResponse observationAlertUnavailable(
+            AdminObservationAlertUnavailableException ex) {
+        return new ErrorResponse("OBSERVATION_ALERT_UNAVAILABLE",
+                ex.getMessage());
+    }
+
     /**
      * 映射底层 Aegis ID 异常。
      *

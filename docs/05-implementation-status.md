@@ -302,7 +302,8 @@
 - 内置单页 Web UI：
   - 管理控制面开启后访问 `/console`；
   - 覆盖场景 / 槽位查询、手动对账、事件处置、审批流、DB_ONLY 切换 /
-    恢复会话、生产观测报表、报表异步导出、审计查询和 API 调试；
+    恢复会话、生产观测报表、观测趋势、观测告警评估、报表异步导出、
+    审计查询和 API 调试；
   - 页面本身不保存权威状态，所有请求仍由服务端 API 认证和授权；
   - 管理凭据仅保存在浏览器 `sessionStorage`，关闭标签页后失效；
   - `aegis.id.admin.ui.enabled=false` 可只保留 API 形态。
@@ -327,7 +328,8 @@
   - 事件状态机为 `OPEN / PROCESSING / CLOSED`；
   - 推荐审批类型为 `MANUAL_REVIEW / PROMOTE_DB_ONLY / RESUME_SLOT`，只展示不执行；
   - 提供事件列表、详情、接手和关闭 API，列表支持 `limit / sceneId / slotId /
-    status / severity` 过滤；
+    status / severity / sourceType` 过滤，可区分
+    `RECONCILIATION` 与 `OBSERVATION_ALERT` 来源；
   - 接手与关闭分别要求 `INCIDENT_ACK / INCIDENT_RESOLVE` 权限并写审计；
   - 支持 `AdminIncidentStore` SPI；有 MyBatis 基础设施时写入
     `id_admin_incident_record`，无 DB 时退回容量受控内存实现；
@@ -355,6 +357,28 @@
   - 对账、故障切换和恢复会话存储均为可选证据源，缺失时响应顶部标记
     `historyAvailable=false`，不伪造空历史；
   - 只读 API 不写审计，权限为 `OBSERVATION_REPORT_READ`。
+- 观测趋势 `GET /api/observation/trend`：
+  - 基于持久化快照按 `floor(capturedAtMillis / bucketMillis)` 聚合；
+  - 每个桶保留最后一条快照和各类风险峰值；
+  - 任一快照证据源缺失时 `dataComplete=false`；
+  - 空窗口返回空点，不伪造全零数据；
+  - 支持 `sceneId / fromMillis / toMillis / bucketMillis / limit`；
+  - 权限为 `OBSERVATION_TREND_READ`。
+- 观测快照：
+  - `ObservationMonitorJob` 周期生成报表并转换为不可变快照；
+  - 支持 `ObservationSnapshotStore` SPI、容量受限内存实现和 MyBatis 持久化实现；
+  - 内存容量满时拒绝写入，不淘汰历史；
+  - 有 MyBatis 基础设施时写入 `id_observation_snapshot`；
+  - 快照只保存汇总指标，不是发号权威状态。
+- 观测告警 `POST /api/observation/alerts/evaluate`：
+  - 已确认重复输出 P0，疑似重复、槽位停滞和容量 CRITICAL 输出 P1；
+  - 容量 WARNING、恢复耗时和数据源缺失输出 P2；
+  - NORMAL 容量不创建事件，避免健康槽噪音；
+  - 同一规则在 `alert-dedup-window-millis` 内复用事件；
+  - 只做评估和事件登记，不冻结槽、不提升 epoch、不执行恢复；
+  - 写 `OBSERVATION_ALERT_EVALUATE` 的
+    `SUBMITTED → SUCCESS / FAILED` 审计；
+  - 权限为 `OBSERVATION_ALERT_EVALUATE`。
 - 审计导出 `POST /api/audits/exports`：
   - 支持 scene、slot、operationType、operator、status 和时间窗口过滤；
   - `limit` 默认 1000、上限 10000；
@@ -635,10 +659,10 @@ public interface RedisScriptExecutor {
 
 核心只读对账器、结构化报告、告警监听器、可调度 Job 和 Boot 定时对账自动装配
 已实现，并补充了执行记录、结果 / 差异 / 耗时指标、管理 API 查询、业务抽样
-报告持久化与独立检索、生产观测报表、报表异步导出、终态留存清理和 Web UI
-基础查询入口。尚未实现：
+报告持久化与独立检索、生产观测报表、观测快照、趋势查询、告警评估、
+报表异步导出、终态留存清理和 Web UI 基础查询入口。尚未实现：
 
-- 生产报表趋势分析；
+- 趋势图表化展示（当前为表格）；
 - Runbook 时间线页面和业务补偿工单的自动编排。
 
 ### 管理后台 UI 与生产级权限

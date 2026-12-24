@@ -330,6 +330,48 @@
 - 无 MyBatis 基础设施时可退回内存实现；容量满时拒绝新任务，不允许淘汰历史
   证据。
 
+### 8.6 `id_observation_snapshot`
+
+生产观测报表快照表。观测调度器把一次 `ObservationReport` 的汇总结果转换为
+不可变快照，用于趋势查询和异常窗口定位。该表是审计观测层，不是发号权威
+状态，禁止参与授权、拆段、恢复、epoch 提升或号码回收决策。
+
+| 字段 | 类型 | 约束 / 说明 |
+| --- | --- | --- |
+| `snapshot_id` | `CHAR(36)` / `VARCHAR(36)` | PK，服务端生成的快照 ID |
+| `scene_id` | `VARCHAR(64)` | 场景；NULL 表示平台全量快照 |
+| `captured_at_millis` | `BIGINT` | 报表生成时间，趋势窗口使用该字段 |
+| `reconciliation_history_available` | `BOOLEAN` / `TINYINT(1)` | 对账历史是否可用 |
+| `failover_history_available` | `BOOLEAN` / `TINYINT(1)` | 故障切换历史是否可用 |
+| `recovery_history_available` | `BOOLEAN` / `TINYINT(1)` | 恢复会话历史是否可用 |
+| `confirmed_duplicate_count` | `INT` | 已确认重复数量 |
+| `duplicate_risk_count` | `INT` | 疑似重复风险数量 |
+| `skip_session_count` | `INT` | 永久跳号会话数量 |
+| `estimated_skipped_id_count` | `BIGINT` | 永久跳号数量估算，上界观测值 |
+| `stalled_slot_count` | `INT` | 停滞槽数量 |
+| `active_recovery_count` | `INT` | 执行中的 DB_ONLY 恢复数量 |
+| `recovered_recovery_count` | `INT` | 已成功恢复数量 |
+| `max_recovery_latency_millis` | `BIGINT` | 最大恢复耗时 |
+| `capacity_warning_count` | `INT` | 容量 WARNING 槽数量 |
+| `capacity_critical_count` | `INT` | 容量 CRITICAL 槽数量 |
+| `recorded_at` | `DATETIME(3)` / `TIMESTAMP(3)` | 快照落库时间 |
+
+索引：
+
+- 主键：`snapshot_id`
+- 查询索引：`(scene_id, captured_at_millis)`
+- 查询索引：`(captured_at_millis)`
+
+关键规则：
+
+- 只保存汇总指标，不保存完整差异明细；复盘应读取完整报表或导出证据。
+- 三个 `history_available` 字段必须保留。趋势聚合中任一快照证据缺失时，
+  `dataComplete=false`，不能把空点或低风险值解释为健康。
+- `snapshot_id` 幂等写入；重复写入同一 ID 必须返回已有结果或明确冲突，不能
+  覆盖为第二份历史。
+- 内存实现容量满时拒绝新快照，不淘汰历史；生产建议使用 MyBatis 持久化。
+- 快照不作为安全前沿、跳号回收或告警自动恢复依据。
+
 ## 9. Redis 核心结构
 
 Redis 不属于 DB 表，但与核心表强相关，单独列出。

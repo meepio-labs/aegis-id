@@ -122,6 +122,7 @@ public interface AdminIncidentRecordMapper {
             + "<if test='slotId != null'>AND slot_id = #{slotId}</if>"
             + "<if test='status != null'>AND status = #{status}</if>"
             + "<if test='severity != null'>AND severity = #{severity}</if>"
+            + "<if test='sourceType != null'>AND source_type = #{sourceType}</if>"
             + "</where>"
             + "ORDER BY created_at_millis DESC, event_id DESC LIMIT #{limit}"
             + "</script>")

@@ -94,6 +94,44 @@ public class AdminIncidentServiceTest {
                 record.getRecommendedApprovalType());
     }
 
+    /**
+     * 通用创建入口必须保留事件中心最关键的两个安全属性：
+     * sourceType 可区分告警来源；同一 sourceFingerprint 重放必须复用事件。
+     *
+     * <p>观测告警、后续路由探测等来源都会通过该方法进入事件中心。如果
+     * 幂等键失效，一次告警重试就可能产生多条 P0 事件，值班会误判故障
+     * 范围；如果 sourceType 丢失，事后也无法区分对账事件和观测告警。</p>
+     */
+    @Test
+    public void shouldCreateGenericIncidentIdempotently() {
+        AdminIncidentCreationRequest request =
+                new AdminIncidentCreationRequest(
+                        "OBSERVATION_ALERT",
+                        "observation-alert-fingerprint-001",
+                        "order",
+                        3,
+                        AdminIncidentSeverity.P1,
+                        Arrays.asList("OBS_CAPACITY_CRITICAL"),
+                        "Observation alert on order/3",
+                        "authorized capacity is over critical threshold",
+                        AdminIncidentService.RECOMMEND_MANUAL_REVIEW,
+                        "Confirm slot capacity and create a new scene or epoch");
+
+        AdminIncidentRecord first = service.create(request, 2000L);
+        AdminIncidentRecord replay = service.create(request, 3000L);
+
+        assertEquals(first.getEventId(), replay.getEventId());
+        assertEquals("OBSERVATION_ALERT", first.getSourceType());
+        assertEquals("observation-alert-fingerprint-001",
+                first.getSourceFingerprint());
+        assertEquals("order", first.getSceneId());
+        assertEquals(3, first.getSlotId());
+        assertEquals(AdminIncidentSeverity.P1, first.getSeverity());
+        assertEquals(Arrays.asList("OBS_CAPACITY_CRITICAL"),
+                first.getCriticalCodes());
+        assertEquals(AdminIncidentStatus.OPEN, first.getStatus());
+    }
+
     @Test
     public void shouldKeepIncidentWhenTicketPublisherFailsAndRetryLater() {
         ReconciliationReport report = criticalReport(1000L, "REDIS_ALLOC_MISSING");

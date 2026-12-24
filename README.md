@@ -391,6 +391,13 @@ aegis:
       auto-freeze:
         enabled: true
       observation:
+        monitor-enabled: true
+        monitor-interval-millis: 60000
+        history-limit: 1000
+        snapshot-capacity: 10000
+        alert-dedup-window-millis: 300000
+        recovery-slow-after-millis: 900000
+        alert-on-data-source-missing: false
         stall-warning-after-millis: 300000
         capacity-warn-percent: 70
         capacity-critical-percent: 90
@@ -429,7 +436,7 @@ public AdminSecurityManager adminSecurityManager() {
 `EXTERNAL` 模式不要求静态 Token，但如果没有安全管理器 Bean，应用启动会失败；
 不会静默退回无鉴权。内置能力权限包括场景读写、槽读写、冻结、恢复、
 DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审计查询 /
-审计导出、事件查询 / 接手 / 关闭。内置
+审计导出、生产报表、观测趋势、告警评估、事件查询 / 接手 / 关闭。内置
 `VIEWER / ONCALL / OPERATOR / ADMIN / AUDITOR` 角色只是权限打包，公司 RBAC
 可以在自定义安全管理器中
 直接判断权限点。
@@ -457,6 +464,50 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 
 对账报告、故障切换会话和恢复会话存储都是可选证据源。任一存储未装配时，
 报表会在响应顶部标记对应 `historyAvailable=false`，不会静默假设没有事件。
+
+### 观测趋势与告警评估
+
+观测调度器按固定周期执行：
+
+```text
+生成 ObservationReport
+→ 转换为 ObservationSnapshot
+→ 持久化快照（幂等 ID，容量满拒绝写入）
+→ 评估告警阈值
+→ 创建或复用事件
+```
+
+快照表为 `id_observation_snapshot`。它只保存汇总指标，不保存完整差异明细；
+趋势页用于定位异常窗口，复盘仍应读取完整报表或导出证据。内存实现容量满时
+拒绝新快照，不淘汰历史；有 MyBatis 基础设施时自动持久化到 DB。
+
+`GET /api/observation/trend` 查询快照趋势，支持 `sceneId`、`fromMillis`、
+`toMillis`、`bucketMillis` 和 `limit`。时间窗口为左闭右开，默认最近 24 小时、
+5 分钟一个桶。每个桶同时输出 latest 快照和各类风险峰值，避免瞬时异常被
+后续恢复掩盖。权限为 `OBSERVATION_TREND_READ`。
+
+`dataComplete=false` 表示窗口内至少一个快照缺少对账、故障切换或恢复历史。
+这只能说明趋势证据不完整，不能把空点或低风险值解释为健康。空窗口会返回
+空 `points`，不会伪造全零数据。
+
+`POST /api/observation/alerts/evaluate` 手动评估告警，必须携带 `reason`。
+权限为 `OBSERVATION_ALERT_EVALUATE`。该接口只生成或复用事件并写
+`SUBMITTED → SUCCESS / FAILED` 审计，不会冻结槽、提升 epoch 或执行恢复。
+
+告警规则包括：
+
+| 规则 | 级别 |
+| --- | --- |
+| 已确认重复 | P0 |
+| 疑似重复风险 | P1 |
+| 槽位停滞 | P1 |
+| 容量 CRITICAL / 超容量 | P1 |
+| 容量 WARNING | P2 |
+| DB_ONLY 恢复超时 | P2 |
+| 观测数据源缺失（可选） | P2 |
+
+同一规则的重复评估在 `alert-dedup-window-millis` 内复用事件；NORMAL 容量
+不会创建告警。告警影响控制属于 SLA 配套能力，不会消除异步 Redis 故障窗口。
 
 ### 报表异步导出
 
@@ -669,8 +720,8 @@ POST /api/incidents/{eventId}/acknowledge
 POST /api/incidents/{eventId}/close
 ```
 
-列表支持 `limit`（1～1000）、`sceneId`、`slotId`、`status`、`severity`
-过滤。接手和关闭需要填写 reason，并分别要求 `INCIDENT_ACK`、
+列表支持 `limit`（1～1000）、`sceneId`、`slotId`、`status`、`severity`、
+`sourceType` 过滤。接手和关闭需要填写 reason，并分别要求 `INCIDENT_ACK`、
 `INCIDENT_RESOLVE` 权限。操作会记录
 `SUBMITTED → SUCCESS / FAILED` 审计。
 

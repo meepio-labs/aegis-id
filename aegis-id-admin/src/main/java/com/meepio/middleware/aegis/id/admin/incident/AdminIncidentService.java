@@ -105,20 +105,64 @@ public final class AdminIncidentService {
 
         List<String> criticalCodes = criticalCodes(report);
         Recommendation recommendation = recommend(criticalCodes);
-        AdminIncidentRecord record = new AdminIncidentRecord(
-                UUID.randomUUID().toString(),
+        return create(new AdminIncidentCreationRequest(
                 SOURCE_RECONCILIATION,
                 fingerprint,
                 report.getSceneId(),
                 report.getSlotId(),
                 AdminIncidentSeverity.P0,
                 criticalCodes,
-                AdminIncidentStatus.OPEN,
                 "CRITICAL reconciliation on " + report.getSceneId()
                         + "/" + report.getSlotId(),
                 buildSummary(report, criticalCodes),
                 recommendation.approvalType,
-                recommendation.reason,
+                recommendation.reason), nowMillis);
+    }
+
+    /**
+     * 按通用请求创建管理事件。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>请求对象在构造时完成基础字段校验；</li>
+     *   <li>按 sourceFingerprint 查询既有事件，命中则复用 eventId；</li>
+     *   <li>生成新的 eventId 并写入 OPEN 事件；</li>
+     *   <li>唯一键冲突说明另一个控制面实例已经创建，读取既有事件；</li>
+     *   <li>若已配置外部工单发布器，则尽力补发工单并回写联动状态。</li>
+     * </ol>
+     *
+     * <p>观测告警使用该方法时，调用方必须先完成阈值判断并生成稳定指纹；
+     * 事件服务只保证幂等创建，不重复实现告警规则。</p>
+     */
+    public AdminIncidentRecord create(AdminIncidentCreationRequest request) {
+        return create(request, System.currentTimeMillis());
+    }
+
+    /** 带当前时间参数的通用创建入口，便于测试和调度器使用受控时间。 */
+    public AdminIncidentRecord create(AdminIncidentCreationRequest request,
+                                      long nowMillis) {
+        if (request == null) {
+            throw new IllegalArgumentException("incident request must not be null");
+        }
+        AdminIncidentRecord existing =
+                store.getBySourceFingerprint(request.getSourceFingerprint());
+        if (existing != null) {
+            return publishTicketIfNeeded(existing, nowMillis);
+        }
+
+        AdminIncidentRecord record = new AdminIncidentRecord(
+                UUID.randomUUID().toString(),
+                request.getSourceType(),
+                request.getSourceFingerprint(),
+                request.getSceneId(),
+                request.getSlotId(),
+                request.getSeverity(),
+                request.getCriticalCodes(),
+                AdminIncidentStatus.OPEN,
+                request.getTitle(),
+                request.getSummary(),
+                request.getRecommendedApprovalType(),
+                request.getRecommendationReason(),
                 null,
                 null,
                 AdminIncidentTicketStatus.NONE,
@@ -129,7 +173,8 @@ public final class AdminIncidentService {
         if (!store.insert(record)) {
             // 并发控制面实例可能已经插入同一来源指纹。这里不能报错重试，
             // 必须读取既有事件并复用它的 eventId / 工单状态。
-            AdminIncidentRecord concurrent = store.getBySourceFingerprint(fingerprint);
+            AdminIncidentRecord concurrent = store.getBySourceFingerprint(
+                    request.getSourceFingerprint());
             if (concurrent == null) {
                 throw new IllegalStateException(
                         "incident insert failed and source fingerprint disappeared");

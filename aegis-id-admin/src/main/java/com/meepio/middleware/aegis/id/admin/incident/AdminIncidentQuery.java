@@ -23,11 +23,23 @@ public final class AdminIncidentQuery {
     /** 可选：按事件级别过滤。 */
     private final AdminIncidentSeverity severity;
 
+    /** 可选：按事件来源类型过滤，便于把观测告警和对账事件分开展示。 */
+    private final String sourceType;
+
     public AdminIncidentQuery(int limit,
                               String sceneId,
                               Integer slotId,
                               AdminIncidentStatus status,
                               AdminIncidentSeverity severity) {
+        this(limit, sceneId, slotId, status, severity, null);
+    }
+
+    public AdminIncidentQuery(int limit,
+                              String sceneId,
+                              Integer slotId,
+                              AdminIncidentStatus status,
+                              AdminIncidentSeverity severity,
+                              String sourceType) {
         if (limit <= 0) {
             throw new IllegalArgumentException("incident query limit must be positive");
         }
@@ -36,6 +48,7 @@ public final class AdminIncidentQuery {
         this.slotId = slotId;
         this.status = status;
         this.severity = severity;
+        this.sourceType = sourceType;
     }
 
     public int getLimit() {
@@ -56,5 +69,9 @@ public final class AdminIncidentQuery {
 
     public AdminIncidentSeverity getSeverity() {
         return severity;
+    }
+
+    public String getSourceType() {
+        return sourceType;
     }
 }

@@ -14,7 +14,14 @@ import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentTicketPublishe
 import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncidentListener;
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.observation.InMemoryObservationSnapshotStore;
+import com.meepio.middleware.aegis.id.admin.observation.MyBatisObservationSnapshotStore;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationAlertService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationMonitorJob;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReportService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationSnapshotService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationSnapshotStore;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationTrendService;
 import com.meepio.middleware.aegis.id.admin.reportexport.InMemoryReportExportStore;
 import com.meepio.middleware.aegis.id.admin.reportexport.MyBatisReportExportStore;
 import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportRetentionJob;
@@ -675,6 +682,9 @@ public class AegisIdAdminAutoConfiguration {
     @ConditionalOnBean(ObservationReportService.class)
     public AegisIdObservationController aegisIdObservationController(
             ObservationReportService reportService,
+            ObservationTrendService trendService,
+            ObjectProvider<ObservationAlertService> alertServiceProvider,
+            AdminAuditRecorder auditRecorder,
             ObjectProvider<AdminSecurityManager> securityManagerProvider) {
         AdminSecurityManager securityManager =
                 securityManagerProvider.getIfAvailable();
@@ -683,8 +693,87 @@ public class AegisIdAdminAutoConfiguration {
                     "aegis-id observation API requires an "
                             + "AdminSecurityManager bean");
         }
-        return new AegisIdObservationController(reportService,
-                securityManager);
+        ObservationAlertService alertService =
+                alertServiceProvider.getIfAvailable();
+        return new AegisIdObservationController(reportService, trendService,
+                alertService, securityManager, auditRecorder);
+    }
+
+    /**
+     * 默认观测快照存储。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>宿主自定义实现优先；</li>
+     *   <li>存在 MyBatis 会话时写入 {@code id_observation_snapshot}；</li>
+     *   <li>否则退回内存实现，仅适合演示，容量满时显式拒绝。</li>
+     * </ol>
+     */
+    @Bean
+    @ConditionalOnMissingBean(ObservationSnapshotStore.class)
+    public ObservationSnapshotStore observationSnapshotStore(
+            AdminConsoleProperties properties,
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider) {
+        properties.validateForEnabled();
+        SqlSessionTemplate sqlSessionTemplate =
+                sqlSessionTemplateProvider.getIfAvailable();
+        if (sqlSessionTemplate != null) {
+            return new MyBatisObservationSnapshotStore(sqlSessionTemplate);
+        }
+        return new InMemoryObservationSnapshotStore(
+                properties.getObservation().getSnapshotCapacity());
+    }
+
+    /** 快照记录服务：只追加时间序列，不推导处置动作。 */
+    @Bean
+    @ConditionalOnMissingBean
+    public ObservationSnapshotService observationSnapshotService(
+            ObservationSnapshotStore snapshotStore) {
+        return new ObservationSnapshotService(snapshotStore);
+    }
+
+    /** 趋势聚合服务：把快照按时间桶聚合成峰值与末值。 */
+    @Bean
+    @ConditionalOnMissingBean
+    public ObservationTrendService observationTrendService(
+            ObservationSnapshotStore snapshotStore) {
+        return new ObservationTrendService(snapshotStore);
+    }
+
+    /** 观测阈值告警服务：只创建 / 复用管理事件，不执行恢复。 */
+    @Bean
+    @ConditionalOnBean(AdminIncidentService.class)
+    @ConditionalOnMissingBean
+    public ObservationAlertService observationAlertService(
+            AdminIncidentService incidentService,
+            AdminConsoleProperties properties) {
+        properties.validateForEnabled();
+        return new ObservationAlertService(incidentService, properties);
+    }
+
+    /**
+     * 周期观测监控任务。
+     *
+     * <p>先写快照再评估告警。即使告警写入失败，本轮指标仍进入趋势历史，
+     * 避免事故窗口在趋势图上消失。任务只依赖观测和事件服务，不直接访问
+     * 槽恢复接口。</p>
+     */
+    @Bean(destroyMethod = "stop")
+    @ConditionalOnBean({ObservationReportService.class,
+            ObservationSnapshotService.class, ObservationAlertService.class})
+    @ConditionalOnProperty(prefix = "aegis.id.admin.observation",
+            name = "monitor-enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean
+    public ObservationMonitorJob observationMonitorJob(
+            ObservationReportService reportService,
+            ObservationSnapshotService snapshotService,
+            ObservationAlertService alertService,
+            AdminConsoleProperties properties) {
+        properties.validateForEnabled();
+        ObservationMonitorJob job = new ObservationMonitorJob(reportService,
+                snapshotService, alertService, properties);
+        job.start();
+        return job;
     }
 
     /**

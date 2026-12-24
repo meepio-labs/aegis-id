@@ -456,6 +456,13 @@
                             <option>P2</option>
                         </select>
                     </div>
+                    <div class="field"><label>sourceType</label>
+                        <select id="incident-source-type">
+                            <option value="">全部</option>
+                            <option>RECONCILIATION</option>
+                            <option>OBSERVATION_ALERT</option>
+                        </select>
+                    </div>
                 </div>
                 <div class="actions">
                     <button id="load-incidents">刷新事件</button>
@@ -610,6 +617,58 @@
                     <button id="load-observation">生成报表</button>
                 </div>
                 <div id="observation-summary-result" class="result"></div>
+            </div>
+            <div class="card wide">
+                <h2>观测趋势</h2>
+                <p>趋势只读取已持久化的快照。dataComplete=false 表示窗口内至少一个证据源缺失，此时只能做不完整趋势判断，不能把低指标解释为健康。</p>
+                <div class="fields">
+                    <div class="field">
+                        <label>sceneId（留空表示全部场景）</label>
+                        <input id="observation-trend-scene" placeholder="order">
+                    </div>
+                    <div class="field">
+                        <label>fromMillis（留空表示最近 24 小时）</label>
+                        <input id="observation-trend-from" type="number" placeholder="1700000000000">
+                    </div>
+                    <div class="field">
+                        <label>toMillis（留空表示当前时间）</label>
+                        <input id="observation-trend-to" type="number" placeholder="1700003600000">
+                    </div>
+                    <div class="field">
+                        <label>bucketMillis（默认 300000）</label>
+                        <input id="observation-trend-bucket" type="number" min="1" value="300000">
+                    </div>
+                    <div class="field">
+                        <label>limit（1～10000）</label>
+                        <input id="observation-trend-limit" type="number" min="1" max="10000" value="1000">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="load-observation-trend">查询趋势</button>
+                </div>
+                <div id="observation-trend-result" class="result"></div>
+            </div>
+            <div class="card wide">
+                <h2>观测告警评估</h2>
+                <p>手动评估是只读检查，会按阈值创建或复用事件，不会冻结槽、提升 epoch 或执行恢复。评估原因会进入操作审计。</p>
+                <div class="fields">
+                    <div class="field">
+                        <label>sceneId（留空表示全部场景）</label>
+                        <input id="observation-alert-scene" placeholder="order">
+                    </div>
+                    <div class="field">
+                        <label>limit（1～1000）</label>
+                        <input id="observation-alert-limit" type="number" min="1" max="1000" value="100">
+                    </div>
+                    <div class="field">
+                        <label>reason（必填）</label>
+                        <input id="observation-alert-reason" placeholder="值班例行检查">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="evaluate-observation-alerts">评估告警</button>
+                </div>
+                <div id="observation-alert-result" class="result"></div>
             </div>
             <div class="card">
                 <h2>重复与疑似重复</h2>
@@ -1006,8 +1065,12 @@
             var query = '/api/incidents?limit=100';
             var status = value('incident-status');
             var severity = value('incident-severity');
+            var sourceType = value('incident-source-type');
             if (status !== '') query += '&status=' + encodeURIComponent(status);
             if (severity !== '') query += '&severity=' + encodeURIComponent(severity);
+            if (sourceType !== '') {
+                query += '&sourceType=' + encodeURIComponent(sourceType);
+            }
             run('incidents-result', function () {
                 return request('GET', query);
             });
@@ -1185,6 +1248,86 @@
                         recoveryHistoryAvailable:
                             report.recoveryHistoryAvailable,
                         summary: report.summary
+                    };
+                });
+            });
+        }
+
+        function loadObservationTrend() {
+            var scene = value('observation-trend-scene');
+            var bucketMillis = requiredNumber(
+                'observation-trend-bucket', 'bucketMillis');
+            var limit = requiredNumber('observation-trend-limit', 'limit');
+            if (bucketMillis <= 0) {
+                throw new Error('bucketMillis 必须大于 0');
+            }
+            if (limit < 1 || limit > 10000) {
+                throw new Error('limit 必须在 1～10000 之间');
+            }
+
+            var query = '/api/observation/trend?bucketMillis=' + bucketMillis
+                + '&limit=' + limit;
+            if (scene !== '') {
+                query += '&sceneId=' + encodeURIComponent(scene);
+            }
+            var fromText = value('observation-trend-from');
+            if (fromText !== '') {
+                var fromMillis = Number(fromText);
+                if (isNaN(fromMillis)) {
+                    throw new Error('fromMillis 必须是数字');
+                }
+                query += '&fromMillis=' + fromMillis;
+            }
+            var toText = value('observation-trend-to');
+            if (toText !== '') {
+                var toMillis = Number(toText);
+                if (isNaN(toMillis)) {
+                    throw new Error('toMillis 必须是数字');
+                }
+                query += '&toMillis=' + toMillis;
+            }
+
+            run('observation-trend-result', function () {
+                return request('GET', query).then(function (report) {
+                    return {
+                        sceneId: report.sceneId === null ? 'ALL' : report.sceneId,
+                        fromMillis: report.fromMillis,
+                        toMillis: report.toMillis,
+                        bucketMillis: report.bucketMillis,
+                        snapshotCount: report.snapshotCount,
+                        dataComplete: report.dataComplete,
+                        evidenceWarning: report.dataComplete
+                            ? ''
+                            : '窗口内观测证据不完整，不能把空趋势点或低风险值解释为健康',
+                        points: report.points
+                    };
+                });
+            });
+        }
+
+        function evaluateObservationAlerts() {
+            var scene = value('observation-alert-scene');
+            var limit = requiredNumber('observation-alert-limit', 'limit');
+            var reason = value('observation-alert-reason');
+            if (limit < 1 || limit > 1000) {
+                throw new Error('limit 必须在 1～1000 之间');
+            }
+            if (reason === '') {
+                throw new Error('reason 不能为空');
+            }
+
+            var query = '/api/observation/alerts/evaluate?limit=' + limit
+                + '&reason=' + encodeURIComponent(reason);
+            if (scene !== '') {
+                query += '&sceneId=' + encodeURIComponent(scene);
+            }
+            run('observation-alert-result', function () {
+                return request('POST', query).then(function (response) {
+                    return {
+                        operationId: response.operationId,
+                        status: response.status,
+                        incidentCount: response.result === null ? 0 : response.result.length,
+                        incidents: response.result
                     };
                 });
             });
@@ -1404,6 +1547,8 @@
                 });
             }
             $('load-observation').addEventListener('click', loadObservation);
+            $('load-observation-trend').addEventListener('click', loadObservationTrend);
+            $('evaluate-observation-alerts').addEventListener('click', evaluateObservationAlerts);
             $('submit-report-export').addEventListener('click', submitReportExport);
             $('load-report-exports').addEventListener('click', loadReportExports);
             $('load-report-export').addEventListener('click', loadReportExport);

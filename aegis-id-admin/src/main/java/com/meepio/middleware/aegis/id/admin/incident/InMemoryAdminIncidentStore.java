@@ -130,6 +130,10 @@ public final class InMemoryAdminIncidentStore implements AdminIncidentStore {
         if (query.getSeverity() != null && query.getSeverity() != record.getSeverity()) {
             return false;
         }
+        if (query.getSourceType() != null
+                && !query.getSourceType().equals(record.getSourceType())) {
+            return false;
+        }
         return true;
     }
 }

@@ -80,6 +80,7 @@ public final class AegisIdIncidentController {
             @RequestParam(required = false) Integer slotId,
             @RequestParam(required = false) AdminIncidentStatus status,
             @RequestParam(required = false) AdminIncidentSeverity severity,
+            @RequestParam(required = false) String sourceType,
             @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
         authenticate(token, AdminPermission.INCIDENT_READ);
         if (limit <= 0 || limit > 1000) {
@@ -89,7 +90,7 @@ public final class AegisIdIncidentController {
             throw new IllegalArgumentException("slotId must be between 0 and 255");
         }
         return incidentService.list(new AdminIncidentQuery(limit, sceneId,
-                slotId, status, severity));
+                slotId, status, severity, sourceType));
     }
 
     /** 查询单个事件；不存在时统一映射 404。 */
