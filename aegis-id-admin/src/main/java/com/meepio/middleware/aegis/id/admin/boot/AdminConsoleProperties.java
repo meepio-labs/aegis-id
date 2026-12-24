@@ -1,7 +1,14 @@
 package com.meepio.middleware.aegis.id.admin.boot;
 
 import com.meepio.middleware.aegis.id.admin.security.AdminRole;
+import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentSeverity;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * Aegis ID 管理后台配置。
@@ -77,6 +84,9 @@ public class AdminConsoleProperties {
 
     /** 生产观测报表配置。 */
     private Observation observation = new Observation();
+
+    /** 观测告警外发通道配置。 */
+    private AlertNotification alertNotification = new AlertNotification();
 
     /** 报表异步导出与留存配置。 */
     private ReportExport reportExport = new ReportExport();
@@ -154,6 +164,10 @@ public class AdminConsoleProperties {
 
     public Observation getObservation() {
         return observation;
+    }
+
+    public AlertNotification getAlertNotification() {
+        return alertNotification;
     }
 
     public ReportExport getReportExport() {
@@ -266,6 +280,7 @@ public class AdminConsoleProperties {
         slotFailover.validateForEnabled(enabled);
         slotRecovery.validateForEnabled();
         observation.validateForEnabled();
+        alertNotification.validateForEnabled();
         reportExport.validateForEnabled();
         security.validateForEnabled(this);
     }
@@ -783,6 +798,240 @@ public class AdminConsoleProperties {
 
         private void validateForEnabled() {
             validate();
+        }
+    }
+
+    /**
+     * 观测告警外发通道配置。
+     *
+     * <p>通知通道是“事件落库之后的旁路能力”：事件必须先进入事件中心，
+     * 再由值班或后续自动化按通道外发。外发失败只记录在每个通道的结果
+     * 中，不改变事件状态，也不触发任何恢复动作。</p>
+     */
+    public static class AlertNotification {
+
+        /**
+         * 是否启用观测告警通知服务。
+         *
+         * <p>默认 false。通知会向外部系统发送场景、槽、事件摘要等生产
+         * 信息，必须显式配置目标后才开启。</p>
+         */
+        private boolean enabled = false;
+
+        /** HTTP 连接超时，单位毫秒；默认 3 秒。 */
+        private int connectTimeoutMillis = 3000;
+
+        /** HTTP 响应超时，单位毫秒；默认 5 秒。 */
+        private int readTimeoutMillis = 5000;
+
+        /**
+         * Webhook / 企业 IM 通道列表。
+         *
+         * <p>列表保留配置顺序。每个事件会依次尝试所有启用且满足级别
+         * 阈值的通道，单通道失败不阻断后续通道。</p>
+         */
+        private List<Channel> channels = new ArrayList<Channel>();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getConnectTimeoutMillis() {
+            return connectTimeoutMillis;
+        }
+
+        public void setConnectTimeoutMillis(int connectTimeoutMillis) {
+            this.connectTimeoutMillis = connectTimeoutMillis;
+        }
+
+        public int getReadTimeoutMillis() {
+            return readTimeoutMillis;
+        }
+
+        public void setReadTimeoutMillis(int readTimeoutMillis) {
+            this.readTimeoutMillis = readTimeoutMillis;
+        }
+
+        public List<Channel> getChannels() {
+            return channels;
+        }
+
+        public void setChannels(List<Channel> channels) {
+            this.channels = channels;
+        }
+
+        /**
+         * 校验通知配置。
+         *
+         * <p>执行流程：</p>
+         * <ol>
+         *   <li>全局关闭时不校验，允许宿主保留未来配置；</li>
+         *   <li>开启时超时必须为正，避免通知线程被外部系统长期占用；</li>
+         *   <li>通道 ID 必须唯一，否则结果无法解释；</li>
+         *   <li>每个通道 URL 必须是 HTTP / HTTPS，禁止 file 等协议；</li>
+         *   <li>安全头和值必须成对配置，不能只配置一半；</li>
+         *   <li>至少存在一个启用通道，避免“服务已开启但永远无人收到”。</li>
+         * </ol>
+         */
+        private void validateForEnabled() {
+            if (!enabled) {
+                return;
+            }
+            if (connectTimeoutMillis <= 0) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.alert-notification.connect-timeout-millis "
+                                + "must be positive");
+            }
+            if (readTimeoutMillis <= 0) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.alert-notification.read-timeout-millis "
+                                + "must be positive");
+            }
+            Set<String> ids = new HashSet<String>();
+            boolean hasEnabledChannel = false;
+            for (int i = 0; i < channels.size(); i++) {
+                Channel channel = channels.get(i);
+                if (channel == null) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.alert-notification.channels["
+                                    + i + "] must not be null");
+                }
+                String id = channel.getId();
+                if (id == null || id.trim().isEmpty()) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.alert-notification.channels["
+                                    + i + "].id must not be blank");
+                }
+                if (!ids.add(id)) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.alert-notification channel id "
+                                    + "must be unique: " + id);
+                }
+                if (channel.getUrl() == null || !isHttpUrl(channel.getUrl())) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.alert-notification.channels[" + i
+                                    + "].url must be an HTTP or HTTPS URL");
+                }
+                if (channel.getSecretHeader() == null
+                        || channel.getSecretHeader().trim().isEmpty()) {
+                    if (channel.getSecretValue() != null
+                            && !channel.getSecretValue().trim().isEmpty()) {
+                        throw new IllegalStateException(
+                                "aegis.id.admin.alert-notification.channels["
+                                        + i + "].secret-value requires "
+                                        + "secret-header");
+                    }
+                } else if (channel.getSecretValue() == null
+                        || channel.getSecretValue().trim().isEmpty()) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.alert-notification.channels["
+                                    + i + "].secret-header requires "
+                                    + "secret-value");
+                }
+                if (channel.getMinimumSeverity() == null) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.alert-notification.channels["
+                                    + i + "].minimum-severity must not be null");
+                }
+                hasEnabledChannel = hasEnabledChannel || channel.isEnabled();
+            }
+            if (!hasEnabledChannel) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.alert-notification requires at least "
+                                + "one enabled channel");
+            }
+        }
+
+        private static boolean isHttpUrl(String url) {
+            try {
+                URI uri = URI.create(url.trim());
+                String scheme = uri.getScheme();
+                return "http".equalsIgnoreCase(scheme)
+                        || "https".equalsIgnoreCase(scheme);
+            } catch (RuntimeException ex) {
+                return false;
+            }
+        }
+
+        /**
+         * 单个 Webhook 通道配置。
+         *
+         * <p>minimum-severity 是“该通道至少要收到的事件级别”。P0 最严重，
+         * 因此 P0 通道只收 P0；P2 是默认值，P0/P1/P2 都会外发。</p>
+         */
+        public static class Channel {
+
+            /** 通道标识，必须在通知配置内唯一，用于结果追踪和排障。 */
+            private String id;
+
+            /** Webhook 接收地址，仅允许 HTTP / HTTPS。 */
+            private String url;
+
+            /** 自定义安全请求头名称；可与 secret-value 成对配置。 */
+            private String secretHeader;
+
+            /** 自定义安全请求头值；生产建议由密钥系统注入，不要写死在代码。 */
+            private String secretValue;
+
+            /** 是否启用该通道；保留配置但不发送时设为 false。 */
+            private boolean enabled = true;
+
+            /** 该通道接收的事件级别下限；默认 P2 表示所有级别都发送。 */
+            private AdminIncidentSeverity minimumSeverity =
+                    AdminIncidentSeverity.P2;
+
+            public String getId() {
+                return id;
+            }
+
+            public void setId(String id) {
+                this.id = id;
+            }
+
+            public String getUrl() {
+                return url;
+            }
+
+            public void setUrl(String url) {
+                this.url = url;
+            }
+
+            public String getSecretHeader() {
+                return secretHeader;
+            }
+
+            public void setSecretHeader(String secretHeader) {
+                this.secretHeader = secretHeader;
+            }
+
+            public String getSecretValue() {
+                return secretValue;
+            }
+
+            public void setSecretValue(String secretValue) {
+                this.secretValue = secretValue;
+            }
+
+            public boolean isEnabled() {
+                return enabled;
+            }
+
+            public void setEnabled(boolean enabled) {
+                this.enabled = enabled;
+            }
+
+            public AdminIncidentSeverity getMinimumSeverity() {
+                return minimumSeverity;
+            }
+
+            public void setMinimumSeverity(
+                    AdminIncidentSeverity minimumSeverity) {
+                this.minimumSeverity = minimumSeverity;
+            }
         }
     }
 

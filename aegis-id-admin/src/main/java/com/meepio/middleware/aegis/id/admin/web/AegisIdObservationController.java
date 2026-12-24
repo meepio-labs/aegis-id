@@ -5,6 +5,9 @@ import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
 import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentRecord;
+import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationAlertNotificationResult;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationAlertNotificationService;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationAlertService;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReport;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReportQuery;
@@ -14,8 +17,10 @@ import com.meepio.middleware.aegis.id.admin.observation.ObservationTrendService;
 import com.meepio.middleware.aegis.id.admin.security.AdminPermission;
 import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
+import com.meepio.middleware.aegis.id.core.AegisIdException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -56,6 +61,12 @@ public final class AegisIdObservationController {
     /** 告警评估服务。 */
     private final ObservationAlertService alertService;
 
+    /** 可选事件服务；手动通知前必须先读取已落库事件。 */
+    private final AdminIncidentService incidentService;
+
+    /** 可选告警通知服务；未配置通知通道时为 null。 */
+    private final ObservationAlertNotificationService notificationService;
+
     /** 服务端安全管理器，负责认证和权限判断。 */
     private final AdminSecurityManager securityManager;
 
@@ -76,6 +87,25 @@ public final class AegisIdObservationController {
             ObservationAlertService alertService,
             AdminSecurityManager securityManager,
             AdminAuditRecorder auditRecorder) {
+        this(reportService, trendService, alertService, null, null,
+                securityManager, auditRecorder);
+    }
+
+    /**
+     * 构造观测 API 的完整形态。
+     *
+     * <p>incidentService 与 notificationService 都允许为空：报表、趋势
+     * 和告警评估可以独立工作。只有手动通知接口要求两者同时可用，
+     * 缺失时返回 503，而不是发送一个没有事件证据的空通知。</p>
+     */
+    public AegisIdObservationController(
+            ObservationReportService reportService,
+            ObservationTrendService trendService,
+            ObservationAlertService alertService,
+            AdminIncidentService incidentService,
+            ObservationAlertNotificationService notificationService,
+            AdminSecurityManager securityManager,
+            AdminAuditRecorder auditRecorder) {
         if (reportService == null) {
             throw new IllegalArgumentException(
                     "reportService must not be null");
@@ -90,6 +120,8 @@ public final class AegisIdObservationController {
         this.reportService = reportService;
         this.trendService = trendService;
         this.alertService = alertService;
+        this.incidentService = incidentService;
+        this.notificationService = notificationService;
         this.securityManager = securityManager;
         this.auditRecorder = auditRecorder;
     }
@@ -197,6 +229,73 @@ public final class AegisIdObservationController {
                     "evaluated " + incidents.size() + " observation alerts"));
             return new AdminOperationResponse<List<AdminIncidentRecord>>(
                     operationId, "SUCCESS", incidents);
+        } catch (RuntimeException ex) {
+            auditRecorder.record(submitted.withStatus(
+                    AdminAuditStatus.FAILED, System.currentTimeMillis(),
+                    ex.getMessage()));
+            throw ex;
+        }
+    }
+
+    /**
+     * 手动外发一个已存在的观测告警事件。
+     *
+     * <p>执行流程：认证 -> 校验 OBSERVATION_ALERT_NOTIFY -> 读取事件 ->
+     * 写 SUBMITTED 审计 -> 遍历满足级别阈值的 Webhook 通道 -> 写
+     * SUCCESS / FAILED 审计。通道失败不会把整个请求改成失败，响应中
+     * 会逐通道给出结果；这样一次部分通道故障不会掩盖事件已创建。</p>
+     */
+    @PostMapping("/alerts/{eventId}/notify")
+    public AdminOperationResponse<ObservationAlertNotificationResult> notifyAlert(
+            @PathVariable String eventId,
+            @RequestParam String reason,
+            @RequestHeader(value = TOKEN_HEADER, required = false)
+            String token) {
+        AdminPrincipal principal = securityManager.authenticate(token);
+        securityManager.requirePermission(principal,
+                AdminPermission.OBSERVATION_ALERT_NOTIFY);
+        if (incidentService == null) {
+            throw new AdminObservationNotificationUnavailableException(
+                    "observation alert notification requires the incident center");
+        }
+        if (notificationService == null) {
+            throw new AdminObservationNotificationUnavailableException(
+                    "observation alert notification requires an enabled "
+                            + "alert-notification configuration");
+        }
+        if (eventId == null || eventId.trim().isEmpty()) {
+            throw new IllegalArgumentException("eventId must not be blank");
+        }
+        if (reason == null || reason.trim().isEmpty()) {
+            throw new IllegalArgumentException("reason must not be blank");
+        }
+
+        String operationId = UUID.randomUUID().toString();
+        AdminAuditRecord submitted = new AdminAuditRecord(operationId,
+                "OBSERVATION_ALERT_NOTIFY", null, null,
+                principal.getUserId(), principal.getSourceType(), reason,
+                AdminAuditStatus.SUBMITTED, System.currentTimeMillis(),
+                "eventId=" + eventId);
+        auditRecorder.record(submitted);
+        try {
+            AdminIncidentRecord incident = incidentService.get(eventId);
+            if (incident == null) {
+                // 事件中心返回 null 表示 eventId 不存在。这里必须显式转换为
+                // 404；如果把 null 继续传给通知服务，只会得到参数异常(400)，
+                // 值班无法区分“事件不存在”和“请求格式错误”。
+                throw new AegisIdException("incident not found: " + eventId);
+            }
+            ObservationAlertNotificationResult result =
+                    notificationService.notify(incident);
+            AdminAuditStatus auditStatus = result.getFailureCount() == 0
+                    ? AdminAuditStatus.SUCCESS : AdminAuditStatus.FAILED;
+            auditRecorder.record(submitted.withStatus(
+                    auditStatus, System.currentTimeMillis(),
+                    "notified event " + eventId + ", success="
+                            + result.getSuccessCount() + ", failure="
+                            + result.getFailureCount()));
+            return new AdminOperationResponse<ObservationAlertNotificationResult>(
+                    operationId, "SUCCESS", result);
         } catch (RuntimeException ex) {
             auditRecorder.record(submitted.withStatus(
                     AdminAuditStatus.FAILED, System.currentTimeMillis(),

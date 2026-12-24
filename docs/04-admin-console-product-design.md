@@ -727,6 +727,79 @@ POST /api/observation/alerts/evaluate
 - 告警是影响控制手段，不能宣称消除异步 Redis 故障窗口；
 - 值班处理入口仍使用事件中心，不另建告警状态机。
 
+### 7.6.6 观测趋势图与告警外发
+
+控制台的观测趋势页已经从表格升级为六张内联 SVG 趋势图，并保留明细表
+作为辅助视图：
+
+| 图表 | 用途 |
+|---|---|
+| 重复风险 | 观察已确认重复与疑似重复风险的变化 |
+| 疑似重复风险 | 定位 Redis 回退或 alloc 不一致的异常窗口 |
+| 槽位停滞 | 观察快照断流和告警数量 |
+| 恢复延迟 | 观察 DB_ONLY 恢复耗时和失败数 |
+| 容量风险 | 观察 WARNING / CRITICAL 槽位数量 |
+| 快照吞吐 | 观察观测链路自身的采集是否稳定 |
+
+页面继续显式展示 `dataComplete=false` 的证据缺失警告。该警告表示趋势证据
+不完整，不能把空点或低风险值解释为健康。图表只使用内联 SVG 和原生
+JavaScript，不引入外部前端资源。
+
+告警外发 API：
+
+```text
+POST /api/observation/alerts/{eventId}/notify?reason=...
+```
+
+执行流程：
+
+```text
+管理员选择已落库事件
+→ 提交 reason 并请求外发
+→ 写 OBSERVATION_ALERT_NOTIFY 的 SUBMITTED 审计
+→ 按通道级别阈值筛选通道
+→ 逐个发送 Webhook
+→ 记录每个通道 SUCCESS / FAILED、耗时和错误信息
+→ 全部成功写 SUCCESS 审计；任一失败写 FAILED 审计
+```
+
+产品边界：
+
+- 通知只针对事件中心里已经存在的事件，不能凭空创建告警；
+- 通知不推进事件状态，也不触发冻结、epoch 提升或恢复；
+- 单个通道失败不阻断其他通道，操作结果必须展示逐通道明细；
+- 通知是手动值班动作，当前不随告警评估自动广播；
+- 事件不存在返回 404；事件中心或通知配置不可用返回 503；
+- VIEWER 和 AUDITOR 无权外发；ONCALL、OPERATOR 和 ADMIN 可执行。
+
+通道配置：
+
+```yaml
+aegis:
+  id:
+    admin:
+      alert-notification:
+        enabled: true
+        connect-timeout-millis: 3000
+        read-timeout-millis: 5000
+        channels:
+          - id: im-p0
+            url: https://im.example.com/webhook
+            secret-header: X-Aegis-Webhook-Token
+            secret-value: ${WEBHOOK_TOKEN}
+            enabled: true
+            minimum-severity: P0
+          - id: oncall-all
+            url: https://hook.example.com/aegis
+            enabled: true
+            minimum-severity: P2
+```
+
+`minimum-severity` 表示“至少要收到的事件级别”。P0 最严重，因此 P0 通道
+只接收 P0；P2 通道接收 P0 / P1 / P2。默认 Webhook 客户端基于 JDK
+`HttpURLConnection`，2xx 视为成功；宿主可以用自定义
+`ObservationWebhookClient` Bean 对接企业 IM 网关或统一通知平台。
+
 ## 7.7 审计中心
 
 ### 7.7.1 操作审计列表
@@ -1031,6 +1104,7 @@ DB 条件更新 epoch = epoch + 1
 | 导出生产 / 业务报表 | ❌ | ✅ | ❌ | ❌ | ✅ |
 | 查看观测趋势 | ❌ | ✅ | ✅ | ✅ | ✅ |
 | 手动评估观测告警 | ❌ | ✅ | ✅ | ❌ | ❌ |
+| 手动外发观测告警 | ❌ | ✅ | ✅ | ✅ | ❌ |
 | 修改系统配置 | ❌ | ✅ | ❌ | ❌ | ❌ |
 
 ## 9.2 审批规则
@@ -1130,6 +1204,11 @@ GET    /api/reconciliations/{reportId}
 POST   /api/business-reconciliations
 GET    /api/business-reconciliations
 GET    /api/business-reconciliations/{reportId}
+
+GET    /api/observation/report
+GET    /api/observation/trend
+POST   /api/observation/alerts/evaluate
+POST   /api/observation/alerts/{eventId}/notify
 
 GET    /api/audits/operations
 GET    /api/audits/operations/{operationId}

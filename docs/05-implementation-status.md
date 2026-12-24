@@ -302,8 +302,8 @@
 - 内置单页 Web UI：
   - 管理控制面开启后访问 `/console`；
   - 覆盖场景 / 槽位查询、手动对账、事件处置、审批流、DB_ONLY 切换 /
-    恢复会话、生产观测报表、观测趋势、观测告警评估、报表异步导出、
-    审计查询和 API 调试；
+    恢复会话、生产观测报表、SVG 观测趋势图、观测告警评估、Webhook
+    告警外发、报表异步导出、审计查询和 API 调试；
   - 页面本身不保存权威状态，所有请求仍由服务端 API 认证和授权；
   - 管理凭据仅保存在浏览器 `sessionStorage`，关闭标签页后失效；
   - `aegis.id.admin.ui.enabled=false` 可只保留 API 形态。
@@ -379,6 +379,22 @@
   - 写 `OBSERVATION_ALERT_EVALUATE` 的
     `SUBMITTED → SUCCESS / FAILED` 审计；
   - 权限为 `OBSERVATION_ALERT_EVALUATE`。
+- 观测告警手动外发 `POST /api/observation/alerts/{eventId}/notify`：
+  - 只允许外发事件中心已经落库的事件，事件不存在返回 404；
+  - 事件中心或通知配置不可用时返回 503
+    `OBSERVATION_NOTIFICATION_UNAVAILABLE`；
+  - `aegis.id.admin.alert-notification.enabled` 默认 false，启用时至少
+    需要一个启用通道；
+  - 通道支持 `id / url / secret-header / secret-value / enabled /
+    minimum-severity`，URL 仅允许 HTTP / HTTPS，通道 ID 必须唯一；
+  - `minimum-severity=P0` 只接收 P0，`P1` 接收 P0/P1，`P2` 接收全部；
+  - 默认 Webhook 客户端基于 JDK `HttpURLConnection`，支持连接 / 读取
+    超时和自定义安全头；宿主可用 `ObservationWebhookClient` Bean 覆盖；
+  - 单通道失败不阻断其他通道，结果返回逐通道状态和耗时；
+  - 通知不创建事件、不推进事件状态、不冻结槽、不提升 epoch；
+  - 写 `OBSERVATION_ALERT_NOTIFY` 的
+    `SUBMITTED → SUCCESS / FAILED` 审计，任一通道失败则终态为 FAILED；
+  - 权限为 `OBSERVATION_ALERT_NOTIFY`。
 - 审计导出 `POST /api/audits/exports`：
   - 支持 scene、slot、operationType、operator、status 和时间窗口过滤；
   - `limit` 默认 1000、上限 10000；
@@ -560,7 +576,7 @@
 | server | 17 个测试通过（含 REMOTE 数据面、注册生命周期、数据源装配、MyBatis 装配和 K8s 探针） |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
-| admin | 177 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、DB_ONLY 恢复编排、生产观测报表、报表异步导出与留存清理、业务对账报告持久化 / 历史查询和 Web UI） |
+| admin | 221 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、DB_ONLY 恢复编排、生产观测报表、观测趋势图、报表异步导出与留存清理、业务对账报告持久化 / 历史查询、Webhook 告警外发和 Web UI） |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -660,9 +676,9 @@ public interface RedisScriptExecutor {
 核心只读对账器、结构化报告、告警监听器、可调度 Job 和 Boot 定时对账自动装配
 已实现，并补充了执行记录、结果 / 差异 / 耗时指标、管理 API 查询、业务抽样
 报告持久化与独立检索、生产观测报表、观测快照、趋势查询、告警评估、
-报表异步导出、终态留存清理和 Web UI 基础查询入口。尚未实现：
+报表异步导出、终态留存清理、Web UI 趋势图和手动告警外发。尚未实现：
 
-- 趋势图表化展示（当前为表格）；
+- 告警评估后的自动通知编排（当前为手动外发）；
 - Runbook 时间线页面和业务补偿工单的自动编排。
 
 ### 管理后台 UI 与生产级权限

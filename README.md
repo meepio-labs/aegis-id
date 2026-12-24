@@ -46,7 +46,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-server` | 可独立部署的 REMOTE HTTP 数据面服务，内置 JDBC / MyBatis / Jedis 装配与 K8s 探针端点，并支持注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
-| `aegis-id-admin` | 管理控制面 HTTP API 与内置单页 Web UI：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升 / 受控切换 / 受控恢复、只读对账、业务 ID 抽样对账与历史报告检索、CRITICAL 定时对账自动冻结、P0 事件中心、内置审批流、持久化操作审计、审计导出和生产 / 业务报表异步导出 |
+| `aegis-id-admin` | 管理控制面 HTTP API 与内置单页 Web UI：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升 / 受控切换 / 受控恢复、只读对账、业务 ID 抽样对账与历史报告检索、CRITICAL 定时对账自动冻结、P0 事件中心、内置审批流、持久化操作审计、审计导出、生产 / 业务报表异步导出、观测趋势图和 Webhook 告警外发 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -401,6 +401,17 @@ aegis:
         stall-warning-after-millis: 300000
         capacity-warn-percent: 70
         capacity-critical-percent: 90
+      alert-notification:
+        enabled: true
+        connect-timeout-millis: 3000
+        read-timeout-millis: 5000
+        channels:
+          - id: oncall-webhook
+            url: https://im.example.com/webhook
+            secret-header: X-Aegis-Webhook-Token
+            secret-value: ${WEBHOOK_TOKEN}
+            enabled: true
+            minimum-severity: P2
 ```
 
 所有请求必须携带：
@@ -493,6 +504,32 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 `POST /api/observation/alerts/evaluate` 手动评估告警，必须携带 `reason`。
 权限为 `OBSERVATION_ALERT_EVALUATE`。该接口只生成或复用事件并写
 `SUBMITTED → SUCCESS / FAILED` 审计，不会冻结槽、提升 epoch 或执行恢复。
+
+`POST /api/observation/alerts/{eventId}/notify?reason=...` 手动外发已落库的
+观测告警。权限为 `OBSERVATION_ALERT_NOTIFY`。该接口要求事件中心和
+`aegis.id.admin.alert-notification` 同时可用；未启用或配置不完整时返回
+503，事件不存在时返回 404。通知是事件落库后的旁路动作，不会修改事件状态，
+也不会冻结槽、提升 epoch 或执行恢复。
+
+通知通道配置项如下：
+
+| 配置 | 说明 |
+| --- | --- |
+| `enabled` | 是否启用通知服务；默认 false，避免误向外部系统发送生产信息 |
+| `connect-timeout-millis` | Webhook 连接超时；默认 3000，必须为正数 |
+| `read-timeout-millis` | Webhook 读取超时；默认 5000，必须为正数 |
+| `channels[].id` | 通道唯一标识，用于审计和排障 |
+| `channels[].url` | 仅允许 HTTP / HTTPS 的 Webhook 地址 |
+| `channels[].secret-header` | 可选自定义安全头名称，必须与 `secret-value` 成对出现 |
+| `channels[].secret-value` | 可选安全头值；生产建议由密钥系统注入 |
+| `channels[].enabled` | 是否启用该通道；可用于临时停用但保留配置 |
+| `channels[].minimum-severity` | 通道级别阈值；P0 只收 P0，P2 收 P0/P1/P2 |
+
+默认 Webhook 客户端基于 JDK `HttpURLConnection`，不引入运行期 JSON 依赖。
+宿主可以提供自定义 `ObservationWebhookClient` Bean 覆盖默认实现。单个
+通道失败会返回该通道的 FAILED 结果，不会阻断其他通道；但只要有一个通道
+失败，通知操作审计会记录 FAILED。当前版本仅提供手动外发，监控评估后
+自动广播通知尚未实现。
 
 告警规则包括：
 
@@ -972,7 +1009,7 @@ mvn -o test
 - server：17 个 REMOTE 数据面 / 注册生命周期 / 数据源装配 / MyBatis 装配 / K8s 探针测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
-- admin：177 个管理控制面测试（含业务抽样对账、业务报告持久化与历史查询、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、生产观测报表、报表异步导出与留存清理）
+- admin：221 个管理控制面测试（含业务抽样对账、业务报告持久化与历史查询、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、生产观测报表、观测趋势图、报表异步导出与留存清理、Webhook 告警外发）
 - drill：6 个协议故障演练测试
 - example：编译通过
 
@@ -994,7 +1031,7 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 适配器的代理和公司统一 Redis SDK 接入（单机、Cluster、Sentinel 自动装配已提供，真实 Cluster / Sentinel 故障演练未完成）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- Runbook 时间线页面、业务补偿工单编排和报表趋势分析（业务抽样报告持久化与历史检索、生产观测报表、报表异步导出与 90 天终态留存已实现）
+- Runbook 时间线页面、业务补偿工单编排和告警自动外发编排（观测趋势图、生产观测报表、报表异步导出、90 天终态留存和手动 Webhook 告警外发已实现）
 - 公司 SSO / RBAC 具体适配、公司统一审批平台适配和异步审计导出任务
 - 完整故障注入演练
 - gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练

@@ -49,7 +49,8 @@ public enum AdminRole {
             AdminPermission.INCIDENT_ACK,
             AdminPermission.OBSERVATION_REPORT_READ,
             AdminPermission.OBSERVATION_TREND_READ,
-            AdminPermission.OBSERVATION_ALERT_EVALUATE)),
+            AdminPermission.OBSERVATION_ALERT_EVALUATE,
+            AdminPermission.OBSERVATION_ALERT_NOTIFY)),
 
     /** 平台运营角色：可执行场景写操作和槽恢复。 */
     OPERATOR(EnumSet.of(
@@ -76,6 +77,7 @@ public enum AdminRole {
             AdminPermission.OBSERVATION_REPORT_READ,
             AdminPermission.OBSERVATION_TREND_READ,
             AdminPermission.OBSERVATION_ALERT_EVALUATE,
+            AdminPermission.OBSERVATION_ALERT_NOTIFY,
             AdminPermission.REPORT_EXPORT_SUBMIT,
             AdminPermission.REPORT_EXPORT_READ)),
 

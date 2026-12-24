@@ -22,7 +22,10 @@ import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncidentListener;
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.observation.HttpUrlObservationWebhookClient;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReportService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationAlertNotificationService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationWebhookClient;
 import com.meepio.middleware.aegis.id.admin.reportexport.InMemoryReportExportStore;
 import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportRetentionJob;
 import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportService;
@@ -267,6 +270,112 @@ public class AegisIdAdminAutoConfigurationTest {
         assertNotNull(context.getBean(ReportExportService.class));
         assertNotNull(context.getBean(ReportExportRetentionJob.class));
         assertNotNull(context.getBean(AegisIdReportExportController.class));
+    }
+
+    /**
+     * 告警通知默认关闭。
+     *
+     * <p>通知会向外部系统发送生产事件摘要，必须显式配置后才开启。这里
+     * 同时验证默认 Webhook 客户端和通知服务都不创建，避免半装配状态
+     * 暴露一个看似可用的手动通知 API。</p>
+     */
+    @Test
+    public void shouldNotCreateAlertNotificationByDefault() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        try {
+            context.getBean(ObservationWebhookClient.class);
+            fail("default webhook client must not be created when disabled");
+        } catch (Exception expected) {
+            // expected：通知能力默认关闭。
+        }
+        try {
+            context.getBean(ObservationAlertNotificationService.class);
+            fail("notification service must not be created when disabled");
+        } catch (Exception expected) {
+            // expected：通知能力默认关闭。
+        }
+    }
+
+    /**
+     * 显式开启通知后必须完整装配，并注入观测控制器。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>创建默认 JDK Webhook 客户端；</li>
+     *   <li>事件中心存在时创建通知服务；</li>
+     *   <li>通知服务注入观测控制器的可选字段。</li>
+     * </ol>
+     * <p>若 Controller 漏注入，API 会表现为 503，而服务 Bean 本身存在，
+     * 这种断层只能通过装配测试提前发现。</p>
+     */
+    @Test
+    public void shouldCreateAndInjectAlertNotificationWhenEnabled() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token",
+                "--aegis.id.admin.alert-notification.enabled=true",
+                "--aegis.id.admin.alert-notification.channels[0].id=main",
+                "--aegis.id.admin.alert-notification.channels[0].url=http://example.test/hook",
+                "--aegis.id.admin.alert-notification.channels[0].minimum-severity=P2");
+
+        assertTrue(context.getBean(ObservationWebhookClient.class)
+                instanceof HttpUrlObservationWebhookClient);
+        assertNotNull(context.getBean(ObservationAlertNotificationService.class));
+        AegisIdObservationController controller =
+                context.getBean(AegisIdObservationController.class);
+        Object incidentService = ReflectionTestUtils.getField(
+                controller, "incidentService");
+        Object notificationService = ReflectionTestUtils.getField(
+                controller, "notificationService");
+
+        assertTrue(incidentService instanceof AdminIncidentService);
+        assertTrue(notificationService
+                instanceof ObservationAlertNotificationService);
+    }
+
+    /**
+     * 宿主自定义 Webhook 客户端优先，默认 JDK 实现自动退让。
+     *
+     * <p>公司统一 IM 网关、密钥托管客户端或带连接池的实现都应通过 SPI
+     * 注入。若默认实现没有退让，宿主会被迫同时维护两个 HTTP 出口。</p>
+     */
+    @Test
+    public void shouldBackOffDefaultWebhookClientWhenCustomClientExists() {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, CustomWebhookConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token",
+                "--aegis.id.admin.alert-notification.enabled=true",
+                "--aegis.id.admin.alert-notification.channels[0].id=main",
+                "--aegis.id.admin.alert-notification.channels[0].url=http://example.test/hook",
+                "--aegis.id.admin.alert-notification.channels[0].minimum-severity=P2");
+
+        ObservationWebhookClient client =
+                context.getBean(ObservationWebhookClient.class);
+
+        assertTrue(client instanceof RecordingWebhookClient);
+        assertNotNull(context.getBean(ObservationAlertNotificationService.class));
+    }
+
+    /**
+     * 通知开启但没有任何启用通道时必须启动失败。
+     *
+     * <p>这是显式失败而不是静默可用：否则手动通知 API 会成功返回
+     * “attempted=0”，值班会误以为提醒已经送达。</p>
+     */
+    @Test
+    public void shouldFailStartupWhenAlertNotificationHasNoEnabledChannel() {
+        try {
+            run("--aegis.id.admin.enabled=true",
+                    "--aegis.id.admin.token=test-token",
+                    "--aegis.id.admin.alert-notification.enabled=true");
+            fail("alert notification requires an enabled channel");
+        } catch (Exception expected) {
+            assertTrue(containsRootMessage(expected,
+                    "at least one enabled channel"));
+        }
     }
 
     /**
@@ -659,6 +768,28 @@ public class AegisIdAdminAutoConfigurationTest {
                     return Collections.emptyList();
                 }
             };
+        }
+    }
+
+    /** 提供一个标记型 Webhook SPI 实现，用于验证默认实现退让。 */
+    @Configuration
+    static class CustomWebhookConfiguration {
+        @Bean
+        public ObservationWebhookClient observationWebhookClient() {
+            return new RecordingWebhookClient();
+        }
+    }
+
+    /** 测试专用 SPI 标记；不发起网络请求。 */
+    static final class RecordingWebhookClient
+            implements ObservationWebhookClient {
+        @Override
+        public com.meepio.middleware.aegis.id.admin.observation
+                .ObservationAlertChannelResult send(
+                com.meepio.middleware.aegis.id.admin.observation
+                        .ObservationAlertNotification notification,
+                AdminConsoleProperties.AlertNotification.Channel channel) {
+            throw new UnsupportedOperationException("auto-configuration test");
         }
     }
 

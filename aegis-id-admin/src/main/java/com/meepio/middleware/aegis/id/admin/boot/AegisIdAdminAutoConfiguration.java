@@ -15,8 +15,11 @@ import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncid
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.observation.InMemoryObservationSnapshotStore;
+import com.meepio.middleware.aegis.id.admin.observation.HttpUrlObservationWebhookClient;
 import com.meepio.middleware.aegis.id.admin.observation.MyBatisObservationSnapshotStore;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationAlertService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationAlertNotificationService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationWebhookClient;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationMonitorJob;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReportService;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationSnapshotService;
@@ -684,6 +687,9 @@ public class AegisIdAdminAutoConfiguration {
             ObservationReportService reportService,
             ObservationTrendService trendService,
             ObjectProvider<ObservationAlertService> alertServiceProvider,
+            ObjectProvider<AdminIncidentService> incidentServiceProvider,
+            ObjectProvider<ObservationAlertNotificationService>
+                    notificationServiceProvider,
             AdminAuditRecorder auditRecorder,
             ObjectProvider<AdminSecurityManager> securityManagerProvider) {
         AdminSecurityManager securityManager =
@@ -696,7 +702,9 @@ public class AegisIdAdminAutoConfiguration {
         ObservationAlertService alertService =
                 alertServiceProvider.getIfAvailable();
         return new AegisIdObservationController(reportService, trendService,
-                alertService, securityManager, auditRecorder);
+                alertService, incidentServiceProvider.getIfAvailable(),
+                notificationServiceProvider.getIfAvailable(),
+                securityManager, auditRecorder);
     }
 
     /**
@@ -749,6 +757,52 @@ public class AegisIdAdminAutoConfiguration {
             AdminConsoleProperties properties) {
         properties.validateForEnabled();
         return new ObservationAlertService(incidentService, properties);
+    }
+
+    /**
+     * 默认 Webhook 客户端。
+     *
+     * <p>只在通知能力显式开启时创建。宿主如果已有公司统一 HTTP / IM
+     * 网关客户端，可提供自己的 ObservationWebhookClient Bean，本实现
+     * 会自动退让。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix =
+            "aegis.id.admin.alert-notification", name = "enabled",
+            havingValue = "true")
+    @ConditionalOnMissingBean(ObservationWebhookClient.class)
+    public ObservationWebhookClient observationWebhookClient(
+            AdminConsoleProperties properties) {
+        properties.validateForEnabled();
+        return new HttpUrlObservationWebhookClient(properties);
+    }
+
+    /**
+     * 观测告警通知服务。
+     *
+     * <p>服务依赖事件中心，因为通知必须基于已落库的 eventId。若事件
+     * 中心被关闭，手动通知端点返回 503，避免把临时内存对象伪装成
+     * 可审计告警。</p>
+     */
+    @Bean
+    @ConditionalOnBean(AdminIncidentService.class)
+    @ConditionalOnProperty(prefix =
+            "aegis.id.admin.alert-notification", name = "enabled",
+            havingValue = "true")
+    @ConditionalOnMissingBean
+    public ObservationAlertNotificationService observationAlertNotificationService(
+            AdminConsoleProperties properties,
+            ObjectProvider<ObservationWebhookClient>
+                    webhookClientProvider) {
+        properties.validateForEnabled();
+        ObservationWebhookClient client =
+                webhookClientProvider.getIfAvailable();
+        if (client == null) {
+            throw new BeanCreationException(
+                    "observation alert notification requires an "
+                            + "ObservationWebhookClient bean");
+        }
+        return new ObservationAlertNotificationService(properties, client);
     }
 
     /**
