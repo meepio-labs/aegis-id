@@ -1,0 +1,28 @@
+README.md
+  h_d81984b2cbd546 49,386-387,445-461
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/boot/AdminConsoleProperties.java
+  h_d81984b2cbd546 69-71,131-138,165-191
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/boot/AegisIdAdminAutoConfiguration.java
+  h_d81984b2cbd546 28,474-493
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/web/AegisIdAdminConsoleController.java
+  h_d81984b2cbd546 1-81
+aegis-id-admin/src/main/resources/aegis-admin/console.html
+  h_d81984b2cbd546 1-1092
+aegis-id-admin/src/test/java/com/meepio/middleware/aegis/id/admin/boot/AegisIdAdminAutoConfigurationTest.java
+  h_d81984b2cbd546 5,131-164
+aegis-id-admin/src/test/java/com/meepio/middleware/aegis/id/admin/web/AegisIdAdminConsoleControllerTest.java
+  h_d81984b2cbd546 1-46
+docs/05-implementation-status.md
+  h_d81984b2cbd546 302-308,503,581-582,586,601-602,606,610,616,657
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ac027f6572bc49c06aad23f4ce598e28dc552f57",
+  "prompts": {},
+  "humans": {
+    "h_d81984b2cbd546": {
+      "author": "linzixiang.6 <linzixiang.6@jd.com>"
+    }
+  }
+}
