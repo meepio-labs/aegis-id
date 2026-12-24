@@ -341,6 +341,15 @@ public class BusinessIdSampleReconcilerTest {
         }
 
         @Override
+        public SlotState resumeSlotFromDbOnly(String sceneId, int slotId,
+                                                long expectedEpoch,
+                                                long expectedRouteVersion,
+                                                String newRedisBucket,
+                                                String operator, String reason) {
+            throw new UnsupportedOperationException("read-only fixture");
+        }
+
+        @Override
         public void closeScene(String sceneId) {
             throw new UnsupportedOperationException("read-only fixture");
         }

@@ -75,6 +75,18 @@ public interface AegisIdService {
     void resumeSlot(String sceneId, int slotId);
 
     /**
+     * 从 DB_ONLY 受控恢复到 NORMAL。
+     *
+     * <p>调用方必须已经确认新的 Redis bucket 可用且旧 DB_ONLY 入口停止。
+     * 该方法会发布新 routeVersion 并废弃当前代次未终态小批授权，未消费
+     * 尾部永久跳号，不能重新安装到 Redis。</p>
+     */
+    SlotState resumeSlotFromDbOnly(String sceneId, int slotId,
+                                   long expectedEpoch, long expectedRouteVersion,
+                                   String newRedisBucket, String operator,
+                                   String reason);
+
+    /**
      * 提升 epoch 并进入 DB_ONLY 故障恢复模式。
      *
      * <p>仅允许控制面调用。该方法会关闭旧路由、废弃旧代次未终态授权，

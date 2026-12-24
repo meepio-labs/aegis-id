@@ -119,6 +119,16 @@ public final class MetricsAegisIdService implements AegisIdService {
     }
 
     @Override
+    public SlotState resumeSlotFromDbOnly(String sceneId, int slotId,
+            long expectedEpoch, long expectedRouteVersion, String newRedisBucket,
+            String operator, String reason) {
+        // 指标装饰器只覆盖 nextId 热路径。DB_ONLY 恢复属于低频高危控制面操作，
+        // 必须完整透传所有 fencing 参数，避免装饰层丢失身份校验信息。
+        return delegate.resumeSlotFromDbOnly(sceneId, slotId, expectedEpoch,
+                expectedRouteVersion, newRedisBucket, operator, reason);
+    }
+
+    @Override
     public void closeScene(String sceneId) {
         delegate.closeScene(sceneId);
     }

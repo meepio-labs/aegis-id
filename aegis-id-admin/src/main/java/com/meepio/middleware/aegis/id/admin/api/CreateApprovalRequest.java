@@ -8,7 +8,7 @@ package com.meepio.middleware.aegis.id.admin.api;
  */
 public final class CreateApprovalRequest extends AdminOperationRequest {
 
-    /** 高危操作类型，当前支持 CREATE_SCENE / RESUME_SLOT / CLOSE_SCENE / PROMOTE_DB_ONLY。 */
+    /** 高危操作类型，当前支持 CREATE_SCENE / RESUME_SLOT / CLOSE_SCENE / PROMOTE_DB_ONLY / RECOVER_DB_ONLY。 */
     private String operationType;
 
     /** 目标场景。 */
@@ -29,7 +29,8 @@ public final class CreateApprovalRequest extends AdminOperationRequest {
         if (!"CREATE_SCENE".equals(normalized)
                 && !"RESUME_SLOT".equals(normalized)
                 && !"CLOSE_SCENE".equals(normalized)
-                && !"PROMOTE_DB_ONLY".equals(normalized)) {
+                && !"PROMOTE_DB_ONLY".equals(normalized)
+                && !"RECOVER_DB_ONLY".equals(normalized)) {
             throw new IllegalArgumentException(
                     "unsupported approval operationType: " + normalized);
         }
@@ -40,7 +41,8 @@ public final class CreateApprovalRequest extends AdminOperationRequest {
             throw new IllegalArgumentException("slotId must be between 0 and 255");
         }
         if ("RESUME_SLOT".equals(normalized)
-                || "PROMOTE_DB_ONLY".equals(normalized)) {
+                || "PROMOTE_DB_ONLY".equals(normalized)
+                || "RECOVER_DB_ONLY".equals(normalized)) {
             if (slotId == null) {
                 throw new IllegalArgumentException(
                         "slotId is required for " + normalized);

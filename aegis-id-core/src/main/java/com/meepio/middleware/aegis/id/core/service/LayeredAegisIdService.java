@@ -405,6 +405,27 @@ public final class LayeredAegisIdService implements AegisIdService {
     }
 
     /**
+     * 从 DB_ONLY 受控恢复 NORMAL。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>由 DB 权威层校验 expectedEpoch / expectedRouteVersion；</li>
+     *   <li>废弃当前 DB_ONLY 代次的活跃小批授权，未消费尾部永久跳号；</li>
+     *   <li>发布新的 routeVersion 与 ACTIVE Redis 路由；</li>
+     *   <li>槽状态回到 NORMAL，后续授权从 authorizedEnd 之后开始。</li>
+     * </ol>
+     */
+    @Override
+    public SlotState resumeSlotFromDbOnly(String sceneId, int slotId,
+                                          long expectedEpoch,
+                                          long expectedRouteVersion,
+                                          String newRedisBucket,
+                                          String operator, String reason) {
+        return authority.resumeSlotFromDbOnly(sceneId, slotId, expectedEpoch,
+                expectedRouteVersion, newRedisBucket, operator, reason);
+    }
+
+    /**
      * 控制面专用：提升代次并切换 DB_ONLY。
      *
      * <p>Layered 服务只负责把动作交给 DB 权威层，不在 JVM 内自行修改 epoch。
