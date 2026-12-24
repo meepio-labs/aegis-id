@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Aegis ID Admin Console</title>
+    <style>
+        :root {
+            --bg: #f4f6f8;
+            --panel: #ffffff;
+            --text: #1f2937;
+            --muted: #667085;
+            --brand: #155eef;
+            --brand-dark: #0b4fd3;
+            --border: #d8dee8;
+            --danger: #b42318;
+            --ok: #087443;
+            --warn: #b54708;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            color: var(--text);
+            background: var(--bg);
+            font: 14px/1.5 "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        }
+
+        header {
+            position: sticky;
+            top: 0;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            padding: 14px 24px;
+            color: #fff;
+            background: #101828;
+            box-shadow: 0 2px 8px rgba(16, 24, 40, .18);
+        }
+
+        header h1 {
+            margin: 0;
+            font-size: 20px;
+            letter-spacing: .3px;
+        }
+
+        header .subtitle {
+            color: #cfd8e7;
+            font-size: 12px;
+        }
+
+        header form {
+            margin-left: auto;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        input,
+        select,
+        textarea,
+        button {
+            font: inherit;
+        }
+
+        input,
+        select,
+        textarea {
+            min-height: 32px;
+            padding: 6px 9px;
+            color: var(--text);
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+        }
+
+        input:focus,
+        select:focus,
+        textarea:focus {
+            outline: 2px solid rgba(21, 94, 239, .2);
+            border-color: var(--brand);
+        }
+
+        button {
+            min-height: 32px;
+            padding: 6px 12px;
+            color: #fff;
+            background: var(--brand);
+            border: 0;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: var(--brand-dark);
+        }
+
+        button.secondary {
+            color: var(--text);
+            background: #eef2f6;
+        }
+
+        button.secondary:hover {
+            background: #dde3ec;
+        }
+
+        button.danger {
+            background: var(--danger);
+        }
+
+        button.danger:hover {
+            background: #8f1c12;
+        }
+
+        nav {
+            display: flex;
+            gap: 6px;
+            padding: 12px 24px 0;
+            background: var(--bg);
+            overflow-x: auto;
+        }
+
+        nav button {
+            color: var(--muted);
+            background: transparent;
+            border: 1px solid transparent;
+        }
+
+        nav button.active,
+        nav button:hover {
+            color: var(--brand);
+            background: #e8efff;
+        }
+
+        main {
+            max-width: 1440px;
+            margin: 0 auto;
+            padding: 18px 24px 48px;
+        }
+
+        section {
+            display: none;
+        }
+
+        section.active {
+            display: block;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+            gap: 16px;
+        }
+
+        .card {
+            min-width: 0;
+            padding: 16px;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
+        }
+
+        .card h2 {
+            margin: 0 0 8px;
+            font-size: 16px;
+        }
+
+        .card p {
+            margin: 0 0 12px;
+            color: var(--muted);
+        }
+
+        .fields {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        .field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .field label {
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .result {
+            overflow: auto;
+            max-height: 520px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+
+        th,
+        td {
+            padding: 8px 10px;
+            border-bottom: 1px solid #e8ecf3;
+            text-align: left;
+            vertical-align: top;
+            white-space: nowrap;
+        }
+
+        th {
+            color: var(--muted);
+            background: #f8fafc;
+            font-weight: 600;
+        }
+
+        td.pre {
+            white-space: normal;
+            word-break: break-all;
+        }
+
+        pre {
+            margin: 0;
+            color: #17223b;
+            background: #f7f9fc;
+            padding: 10px;
+            border-radius: 6px;
+            overflow: auto;
+            font-size: 12px;
+        }
+
+        .empty {
+            padding: 12px;
+            color: var(--muted);
+            background: #f8fafc;
+            border-radius: 6px;
+        }
+
+        .message {
+            display: none;
+            margin: 0 0 10px;
+            padding: 9px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+        }
+
+        .message.ok {
+            color: var(--ok);
+            background: #ecfdf3;
+        }
+
+        .message.error {
+            color: var(--danger);
+            background: #fef3f2;
+        }
+
+        .hint {
+            margin: 8px 0 0;
+            color: var(--muted);
+            font-size: 12px;
+        }
+
+        .wide {
+            grid-column: 1 / -1;
+        }
+
+        textarea {
+            width: 100%;
+            min-height: 110px;
+            font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        }
+
+        @media (max-width: 760px) {
+            header {
+                flex-wrap: wrap;
+            }
+
+            header form {
+                width: 100%;
+                margin-left: 0;
+            }
+        }
+    </style>
+</head>
+<body>
+<header>
+    <div>
+        <h1>Aegis ID Admin Console</h1>
+        <div class="subtitle">Leaf-segment 号段 · 槽位编码 · 受控故障编排</div>
+    </div>
+    <form id="credential-form">
+        <input id="admin-token" type="password" placeholder="管理凭据 / Token" autocomplete="off">
+        <button type="submit">保存凭据</button>
+        <button id="clear-token" class="secondary" type="button">清除</button>
+    </form>
+</header>
+
+<nav>
+    <button data-view="overview" class="active">总览</button>
+    <button data-view="reconciliation">对账</button>
+    <button data-view="incidents">事件</button>
+    <button data-view="approvals">审批</button>
+    <button data-view="failover">DB_ONLY 切换</button>
+    <button data-view="recovery">DB_ONLY 恢复</button>
+    <button data-view="audit">审计</button>
+    <button data-view="api">API 调试</button>
+</nav>
+
+<main>
+    <section id="view-overview" class="active">
+        <div class="grid">
+            <div class="card wide">
+                <h2>场景与槽位</h2>
+                <p>查看 DB 权威层中的场景、槽位状态、epoch、route_version 与授权边界。这里只读，不修改任何发号状态。</p>
+                <div class="actions">
+                    <button id="load-scenes">刷新场景</button>
+                </div>
+                <div id="scenes-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>查询场景槽位</h2>
+                <div class="fields">
+                    <div class="field">
+                        <label>sceneId</label>
+                        <input id="overview-scene" placeholder="order">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="load-scene-slots">查询槽位</button>
+                </div>
+                <div id="scene-slots-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>查询单个槽位</h2>
+                <div class="fields">
+                    <div class="field">
+                        <label>sceneId</label>
+                        <input id="slot-scene" placeholder="order">
+                    </div>
+                    <div class="field">
+                        <label>slotId</label>
+                        <input id="slot-id" type="number" min="0" max="255" placeholder="3">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="load-slot">查询槽位</button>
+                </div>
+                <div id="slot-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-reconciliation">
+        <div class="grid">
+            <div class="card wide">
+                <h2>最近对账</h2>
+                <p>读取已持久化的对账执行记录。页面不会自动触发对账，避免控制台刷新造成控制面压力。</p>
+                <div class="actions">
+                    <button id="load-reconciliations">刷新对账记录</button>
+                </div>
+                <div id="reconciliations-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>触发槽位对账</h2>
+                <p>手动对账是只读动作，但需要认证与权限。CRITICAL 结果可能触发自动冻结和事件创建。</p>
+                <div class="fields">
+                    <div class="field"><label>sceneId</label><input id="reconcile-scene"></div>
+                    <div class="field"><label>slotId</label><input id="reconcile-slot" type="number" min="0" max="255"></div>
+                </div>
+                <div class="actions">
+                    <button id="run-reconcile">执行对账</button>
+                </div>
+                <div id="reconcile-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>查询对账详情</h2>
+                <div class="fields">
+                    <div class="field"><label>reportId</label><input id="report-id"></div>
+                </div>
+                <div class="actions">
+                    <button id="load-report">查询报告</button>
+                </div>
+                <div id="report-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-incidents">
+        <div class="grid">
+            <div class="card wide">
+                <h2>事件中心</h2>
+                <p>展示 CRITICAL 对账、自动冻结和平台事件证据。接手与关闭只改变事件状态，不会隐式恢复槽位。</p>
+                <div class="fields">
+                    <div class="field"><label>status</label>
+                        <select id="incident-status">
+                            <option value="">全部</option>
+                            <option>OPEN</option>
+                            <option>PROCESSING</option>
+                            <option>CLOSED</option>
+                        </select>
+                    </div>
+                    <div class="field"><label>severity</label>
+                        <select id="incident-severity">
+                            <option value="">全部</option>
+                            <option>P0</option>
+                            <option>P1</option>
+                            <option>P2</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="load-incidents">刷新事件</button>
+                </div>
+                <div id="incidents-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>事件处置</h2>
+                <div class="fields">
+                    <div class="field"><label>eventId</label><input id="incident-id"></div>
+                    <div class="field"><label>reason</label><input id="incident-reason"></div>
+                </div>
+                <div class="actions">
+                    <button id="ack-incident">接手</button>
+                    <button id="close-incident" class="danger">关闭</button>
+                </div>
+                <div id="incident-action-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-approvals">
+        <div class="grid">
+            <div class="card wide">
+                <h2>审批待办</h2>
+                <p>内置审批流要求发起人与审批人分离。高危动作执行时会一次性消费审批单，失败后不能复用。</p>
+                <div class="actions">
+                    <button id="load-approvals">刷新审批</button>
+                </div>
+                <div id="approvals-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>创建审批</h2>
+                <div class="fields">
+                    <div class="field"><label>operationType</label><input id="approval-operation" placeholder="PROMOTE_DB_ONLY"></div>
+                    <div class="field"><label>sceneId</label><input id="approval-scene"></div>
+                    <div class="field"><label>slotId</label><input id="approval-slot" type="number" min="0" max="255"></div>
+                    <div class="field"><label>targetSnapshot</label><input id="approval-snapshot"></div>
+                </div>
+                <div class="actions"><button id="create-approval">提交审批</button></div>
+                <div id="approval-create-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>审批决策</h2>
+                <div class="fields">
+                    <div class="field"><label>approvalId</label><input id="approval-id"></div>
+                    <div class="field"><label>decisionReason</label><input id="approval-reason"></div>
+                    <div class="field"><label>cancelReason</label><input id="approval-cancel-reason"></div>
+                </div>
+                <div class="actions">
+                    <button id="approve-approval">通过</button>
+                    <button id="reject-approval" class="danger">拒绝</button>
+                    <button id="cancel-approval" class="secondary">撤销</button>
+                </div>
+                <div id="approval-action-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-failover">
+        <div class="grid">
+            <div class="card wide">
+                <h2>DB_ONLY 切换会话</h2>
+                <p>状态机：FROZEN → ISOLATED → FRONTIER_COLLECTED → PROMOTING → PROMOTED。提升必须先取得已通过的 PROMOTE_DB_ONLY 审批。</p>
+                <div class="actions"><button id="load-failovers">刷新会话</button></div>
+                <div id="failovers-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>创建切换会话</h2>
+                <div class="fields">
+                    <div class="field"><label>sceneId</label><input id="failover-scene"></div>
+                    <div class="field"><label>slotId</label><input id="failover-slot" type="number" min="0" max="255"></div>
+                    <div class="field"><label>expectedEpoch</label><input id="failover-epoch" type="number" min="0"></div>
+                    <div class="field"><label>reason</label><input id="failover-reason"></div>
+                </div>
+                <div class="actions"><button id="start-failover">创建并冻结</button></div>
+                <div id="failover-start-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>切换动作</h2>
+                <div class="fields">
+                    <div class="field"><label>sessionId</label><input id="failover-session"></div>
+                    <div class="field"><label>evidence / reason</label><input id="failover-evidence"></div>
+                    <div class="field"><label>frontier</label><input id="failover-frontier" type="number" min="0"></div>
+                    <div class="field"><label>approvalId</label><input id="failover-approval"></div>
+                </div>
+                <div class="actions">
+                    <button data-failover-action="isolate">隔离旧入口</button>
+                    <button data-failover-action="frontier">收集前沿</button>
+                    <button data-failover-action="promote" class="danger">提升 DB_ONLY</button>
+                    <button data-failover-action="cancel" class="secondary">取消</button>
+                </div>
+                <div id="failover-action-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-recovery">
+        <div class="grid">
+            <div class="card wide">
+                <h2>DB_ONLY 恢复会话</h2>
+                <p>状态机：CREATED → REDIS_READY → OLD_ENTRY_ISOLATED → RECOVERING → RECOVERED。RECOVERING 是崩溃窗口，禁止自动重试。</p>
+                <div class="actions"><button id="load-recoveries">刷新会话</button></div>
+                <div id="recoveries-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>创建恢复会话</h2>
+                <div class="fields">
+                    <div class="field"><label>sceneId</label><input id="recovery-scene"></div>
+                    <div class="field"><label>slotId</label><input id="recovery-slot" type="number" min="0" max="255"></div>
+                    <div class="field"><label>expectedEpoch</label><input id="recovery-epoch" type="number" min="0"></div>
+                    <div class="field"><label>expectedRouteVersion</label><input id="recovery-route" type="number" min="0"></div>
+                    <div class="field"><label>newRedisBucket</label><input id="recovery-bucket"></div>
+                </div>
+                <div class="actions"><button id="start-recovery">创建会话</button></div>
+                <div id="recovery-start-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>恢复动作</h2>
+                <div class="fields">
+                    <div class="field"><label>sessionId</label><input id="recovery-session"></div>
+                    <div class="field"><label>evidence</label><input id="recovery-evidence"></div>
+                    <div class="field"><label>approvalId</label><input id="recovery-approval"></div>
+                </div>
+                <div class="actions">
+                    <button data-recovery-action="verify-redis">验证 Redis</button>
+                    <button data-recovery-action="isolate-old-entry">隔离旧入口</button>
+                    <button data-recovery-action="recover" class="danger">执行恢复</button>
+                    <button data-recovery-action="cancel" class="secondary">取消</button>
+                </div>
+                <div id="recovery-action-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-audit">
+        <div class="grid">
+            <div class="card wide">
+                <h2>审计操作记录</h2>
+                <p>审计记录按 operationId 聚合，同一操作的 SUBMITTED / SUCCESS / FAILED 快照全部保留。</p>
+                <div class="actions">
+                    <button id="load-audits">刷新审计</button>
+                    <button id="export-audits" class="secondary">导出 CSV</button>
+                </div>
+                <div id="audits-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-api">
+        <div class="grid">
+            <div class="card wide">
+                <h2>API 调试</h2>
+                <p>用于补充尚未在页面表单化的能力。所有请求仍会携带当前凭据，并由服务端执行认证、权限与审计。</p>
+                <div class="fields">
+                    <div class="field"><label>method</label>
+                        <select id="api-method">
+                            <option>GET</option>
+                            <option>POST</option>
+                        </select>
+                    </div>
+                    <div class="field"><label>path</label><input id="api-path" value="/api/scenes"></div>
+                </div>
+                <div class="field"><label>JSON body（POST 时使用）</label><textarea id="api-body"></textarea></div>
+                <div class="actions"><button id="run-api">发送请求</button></div>
+                <div id="api-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script>
+    /**
+     * Aegis ID 管理后台前端脚本。
+     *
+     * 设计边界：
+     * 1. 前端不判断权限，所有权限均由服务端 API 决定；
+     * 2. 凭据只保存在 sessionStorage，关闭浏览器标签后失效；
+     * 3. 页面不缓存权威状态，每次刷新都重新请求服务端；
+     * 4. 高危动作必须携带审批 ID / 确认文案，由后端一次性消费。
+     */
+    (function () {
+        'use strict';
+
+        var TOKEN_HEADER = 'X-Aegis-Admin-Token';
+        var TOKEN_STORAGE_KEY = 'aegis-id.admin-token';
+        var token = sessionStorage.getItem(TOKEN_STORAGE_KEY) || '';
+
+        function $(id) {
+            return document.getElementById(id);
+        }
+
+        function value(id) {
+            return $(id).value.trim();
+        }
+
+        function optionalNumber(id) {
+            var text = value(id);
+            return text === '' ? null : Number(text);
+        }
+
+        function requiredNumber(id, name) {
+            var result = optionalNumber(id);
+            if (result === null || isNaN(result)) {
+                throw new Error(name + ' 必须是数字');
+            }
+            return result;
+        }
+
+        function saveToken() {
+            token = value('admin-token');
+            if (token === '') {
+                sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+            } else {
+                sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+            }
+        }
+
+        function request(method, path, body) {
+            var headers = {'Accept': 'application/json'};
+            if (token !== '') {
+                headers[TOKEN_HEADER] = token;
+            }
+            if (body !== undefined) {
+                headers['Content-Type'] = 'application/json';
+            }
+            return fetch(path, {
+                method: method,
+                headers: headers,
+                body: body === undefined ? undefined : JSON.stringify(body),
+                credentials: 'same-origin'
+            }).then(function (response) {
+                return response.text().then(function (text) {
+                    var data;
+                    try {
+                        data = text === '' ? null : JSON.parse(text);
+                    } catch (ignored) {
+                        data = text;
+                    }
+                    if (!response.ok) {
+                        var message = response.status + ' ' + response.statusText;
+                        if (data && typeof data === 'object' && data.message) {
+                            message = data.message;
+                        } else if (typeof data === 'string' && data !== '') {
+                            message = data;
+                        }
+                        throw new Error(message);
+                    }
+                    return data;
+                });
+            });
+        }
+
+        function display(value) {
+            if (value === null || value === undefined) {
+                return '';
+            }
+            if (typeof value === 'object') {
+                return JSON.stringify(value);
+            }
+            return String(value);
+        }
+
+        function renderTable(data) {
+            if (Array.isArray(data)) {
+                if (data.length === 0) {
+                    return '<div class="empty">没有数据</div>';
+                }
+                var columns = [];
+                var i;
+                var j;
+                for (i = 0; i < data.length; i++) {
+                    var item = data[i];
+                    if (item && typeof item === 'object') {
+                        var keys = Object.keys(item);
+                        for (j = 0; j < keys.length; j++) {
+                            if (columns.indexOf(keys[j]) < 0) {
+                                columns.push(keys[j]);
+                            }
+                        }
+                    }
+                }
+                if (columns.length === 0) {
+                    return '<pre>' + escapeHtml(JSON.stringify(data, null, 2)) + '</pre>';
+                }
+                var html = '<table><thead><tr>';
+                for (i = 0; i < columns.length; i++) {
+                    html += '<th>' + escapeHtml(columns[i]) + '</th>';
+                }
+                html += '</tr></thead><tbody>';
+                for (i = 0; i < data.length; i++) {
+                    html += '<tr>';
+                    for (j = 0; j < columns.length; j++) {
+                        html += '<td class="pre">' + escapeHtml(display(data[i][columns[j]])) + '</td>';
+                    }
+                    html += '</tr>';
+                }
+                return html + '</tbody></table>';
+            }
+            if (data && typeof data === 'object') {
+                var keys = Object.keys(data);
+                if (keys.length === 0) {
+                    return '<div class="empty">没有数据</div>';
+                }
+                var result = '<table><tbody>';
+                for (var k = 0; k < keys.length; k++) {
+                    result += '<tr><th>' + escapeHtml(keys[k]) + '</th><td class="pre">'
+                        + escapeHtml(display(data[keys[k]])) + '</td></tr>';
+                }
+                return result + '</tbody></table>';
+            }
+            return '<pre>' + escapeHtml(display(data)) + '</pre>';
+        }
+
+        function render(target, data) {
+            $(target).innerHTML = renderTable(data);
+        }
+
+        function run(target, operation) {
+            Promise.resolve().then(operation).then(function (data) {
+                render(target, data);
+            }).catch(function (error) {
+                $(target).innerHTML = '<div class="empty">' + escapeHtml(error.message) + '</div>';
+            });
+        }
+
+        function escapeHtml(text) {
+            return String(text)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function switchView(view) {
+            var buttons = document.querySelectorAll('nav button');
+            var sections = document.querySelectorAll('main section');
+            var i;
+            for (i = 0; i < buttons.length; i++) {
+                buttons[i].className = buttons[i].getAttribute('data-view') === view ? 'active' : '';
+            }
+            for (i = 0; i < sections.length; i++) {
+                sections[i].className = sections[i].id === 'view-' + view ? 'active' : '';
+            }
+        }
+
+        function loadScenes() {
+            run('scenes-result', function () {
+                return request('GET', '/api/scenes');
+            });
+        }
+
+        function loadSceneSlots() {
+            var scene = value('overview-scene');
+            if (scene === '') {
+                throw new Error('sceneId 不能为空');
+            }
+            run('scene-slots-result', function () {
+                return request('GET', '/api/scenes/' + encodeURIComponent(scene) + '/slots');
+            });
+        }
+
+        function loadSlot() {
+            var scene = value('slot-scene');
+            var slot = requiredNumber('slot-id', 'slotId');
+            run('slot-result', function () {
+                return request('GET', '/api/slots/' + encodeURIComponent(scene) + '/' + slot);
+            });
+        }
+
+        function loadReconciliations() {
+            run('reconciliations-result', function () {
+                return request('GET', '/api/reconciliations?limit=100');
+            });
+        }
+
+        function runReconcile() {
+            var body = {
+                sceneId: value('reconcile-scene'),
+                slotId: requiredNumber('reconcile-slot', 'slotId')
+            };
+            run('reconcile-result', function () {
+                return request('POST', '/api/reconciliations', body);
+            });
+        }
+
+        function loadReport() {
+            var reportId = value('report-id');
+            if (reportId === '') {
+                throw new Error('reportId 不能为空');
+            }
+            run('report-result', function () {
+                return request('GET', '/api/reconciliations/' + encodeURIComponent(reportId));
+            });
+        }
+
+        function loadIncidents() {
+            var query = '/api/incidents?limit=100';
+            var status = value('incident-status');
+            var severity = value('incident-severity');
+            if (status !== '') query += '&status=' + encodeURIComponent(status);
+            if (severity !== '') query += '&severity=' + encodeURIComponent(severity);
+            run('incidents-result', function () {
+                return request('GET', query);
+            });
+        }
+
+        function incidentAction(action) {
+            var eventId = value('incident-id');
+            var reason = value('incident-reason');
+            if (eventId === '' || reason === '') {
+                throw new Error('eventId 和 reason 不能为空');
+            }
+            run('incident-action-result', function () {
+                return request('POST', '/api/incidents/' + encodeURIComponent(eventId)
+                    + '/' + action, {reason: reason});
+            });
+        }
+
+        function loadApprovals() {
+            run('approvals-result', function () {
+                return request('GET', '/api/approvals?limit=100');
+            });
+        }
+
+        function createApproval() {
+            var body = {
+                operationType: value('approval-operation'),
+                sceneId: value('approval-scene'),
+                slotId: optionalNumber('approval-slot'),
+                targetSnapshot: value('approval-snapshot')
+            };
+            run('approval-create-result', function () {
+                return request('POST', '/api/approvals', body);
+            });
+        }
+
+        function approvalAction(action) {
+            var approvalId = value('approval-id');
+            if (approvalId === '') {
+                throw new Error('approvalId 不能为空');
+            }
+            var path = '/api/approvals/' + encodeURIComponent(approvalId) + '/' + action;
+            var body = action === 'cancel'
+                ? {cancelReason: value('approval-cancel-reason')}
+                : {decisionReason: value('approval-reason')};
+            run('approval-action-result', function () {
+                return request('POST', path, body);
+            });
+        }
+
+        function loadFailovers() {
+            run('failovers-result', function () {
+                return request('GET', '/api/slot-failovers?limit=100');
+            });
+        }
+
+        function startFailover() {
+            var body = {
+                expectedEpoch: requiredNumber('failover-epoch', 'expectedEpoch'),
+                reason: value('failover-reason')
+            };
+            var scene = value('failover-scene');
+            var slot = requiredNumber('failover-slot', 'slotId');
+            run('failover-start-result', function () {
+                return request('POST', '/api/slots/' + encodeURIComponent(scene)
+                    + '/' + slot + '/failover-sessions', body);
+            });
+        }
+
+        function failoverAction(action) {
+            var sessionId = value('failover-session');
+            if (sessionId === '') {
+                throw new Error('sessionId 不能为空');
+            }
+            var body;
+            if (action === 'isolate') {
+                body = {evidence: value('failover-evidence')};
+                var frontier = optionalNumber('failover-frontier');
+                if (frontier !== null) {
+                    body.confirmedFrontier = frontier;
+                }
+            } else if (action === 'frontier') {
+                body = {};
+                var safeEnd = optionalNumber('failover-frontier');
+                if (safeEnd !== null) {
+                    body.operatorSafeEnd = safeEnd;
+                }
+            } else if (action === 'promote') {
+                body = {
+                    approvalId: value('failover-approval'),
+                    approved: true,
+                    confirmText: 'PROMOTE_DB_ONLY'
+                };
+            } else {
+                body = {reason: value('failover-evidence')};
+            }
+            run('failover-action-result', function () {
+                return request('POST', '/api/slot-failovers/' + encodeURIComponent(sessionId)
+                    + '/' + action, body);
+            });
+        }
+
+        function loadRecoveries() {
+            run('recoveries-result', function () {
+                return request('GET', '/api/slot-recoveries?limit=100');
+            });
+        }
+
+        function startRecovery() {
+            var body = {
+                expectedEpoch: requiredNumber('recovery-epoch', 'expectedEpoch'),
+                expectedRouteVersion: requiredNumber('recovery-route', 'expectedRouteVersion'),
+                newRedisBucket: value('recovery-bucket')
+            };
+            var scene = value('recovery-scene');
+            var slot = requiredNumber('recovery-slot', 'slotId');
+            run('recovery-start-result', function () {
+                return request('POST', '/api/slots/' + encodeURIComponent(scene)
+                    + '/' + slot + '/recovery-sessions', body);
+            });
+        }
+
+        function recoveryAction(action) {
+            var sessionId = value('recovery-session');
+            if (sessionId === '') {
+                throw new Error('sessionId 不能为空');
+            }
+            var body;
+            if (action === 'verify-redis') {
+                body = {operatorEvidence: value('recovery-evidence')};
+            } else if (action === 'isolate-old-entry') {
+                body = {evidence: value('recovery-evidence')};
+            } else if (action === 'recover') {
+                body = {
+                    approvalId: value('recovery-approval'),
+                    approved: true,
+                    confirmText: 'RECOVER_DB_ONLY'
+                };
+            } else {
+                body = {reason: value('recovery-evidence')};
+            }
+            run('recovery-action-result', function () {
+                return request('POST', '/api/slot-recoveries/' + encodeURIComponent(sessionId)
+                    + '/' + action, body);
+            });
+        }
+
+        function loadAudits() {
+            run('audits-result', function () {
+                return request('GET', '/api/audits/operations?limit=100');
+            });
+        }
+
+        function exportAudits() {
+            var headers = {
+                'Accept': 'text/csv',
+                'Content-Type': 'application/json'
+            };
+            if (token !== '') {
+                headers[TOKEN_HEADER] = token;
+            }
+            fetch('/api/audits/exports', {
+                method: 'POST',
+                headers: headers,
+                body: JSON.stringify({limit: 1000})
+            }).then(function (response) {
+                if (!response.ok) {
+                    throw new Error('导出失败：' + response.status);
+                }
+                return response.blob();
+            }).then(function (blob) {
+                var url = URL.createObjectURL(blob);
+                var link = document.createElement('a');
+                link.href = url;
+                link.download = 'aegis-id-audits.csv';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+            }).catch(function (error) {
+                alert(error.message);
+            });
+        }
+
+        function runApi() {
+            var method = value('api-method');
+            var path = value('api-path');
+            var bodyText = value('api-body');
+            var body;
+            if (method === 'POST' && bodyText !== '') {
+                try {
+                    body = JSON.parse(bodyText);
+                } catch (error) {
+                    throw new Error('JSON body 格式错误：' + error.message);
+                }
+            }
+            run('api-result', function () {
+                return request(method, path, body);
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            $('admin-token').value = token;
+            $('credential-form').addEventListener('submit', function (event) {
+                event.preventDefault();
+                saveToken();
+            });
+            $('clear-token').addEventListener('click', function () {
+                token = '';
+                sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+                $('admin-token').value = '';
+            });
+
+            var buttons = document.querySelectorAll('nav button');
+            for (var i = 0; i < buttons.length; i++) {
+                buttons[i].addEventListener('click', function (event) {
+                    switchView(event.currentTarget.getAttribute('data-view'));
+                });
+            }
+
+            $('load-scenes').addEventListener('click', loadScenes);
+            $('load-scene-slots').addEventListener('click', loadSceneSlots);
+            $('load-slot').addEventListener('click', loadSlot);
+            $('load-reconciliations').addEventListener('click', loadReconciliations);
+            $('run-reconcile').addEventListener('click', runReconcile);
+            $('load-report').addEventListener('click', loadReport);
+            $('load-incidents').addEventListener('click', loadIncidents);
+            $('ack-incident').addEventListener('click', function () {
+                incidentAction('acknowledge');
+            });
+            $('close-incident').addEventListener('click', function () {
+                incidentAction('close');
+            });
+            $('load-approvals').addEventListener('click', loadApprovals);
+            $('create-approval').addEventListener('click', createApproval);
+            $('approve-approval').addEventListener('click', function () {
+                approvalAction('approve');
+            });
+            $('reject-approval').addEventListener('click', function () {
+                approvalAction('reject');
+            });
+            $('cancel-approval').addEventListener('click', function () {
+                approvalAction('cancel');
+            });
+            $('load-failovers').addEventListener('click', loadFailovers);
+            $('start-failover').addEventListener('click', startFailover);
+            var failoverButtons = document.querySelectorAll('[data-failover-action]');
+            for (var j = 0; j < failoverButtons.length; j++) {
+                failoverButtons[j].addEventListener('click', function (event) {
+                    failoverAction(event.currentTarget.getAttribute('data-failover-action'));
+                });
+            }
+            $('load-recoveries').addEventListener('click', loadRecoveries);
+            $('start-recovery').addEventListener('click', startRecovery);
+            var recoveryButtons = document.querySelectorAll('[data-recovery-action]');
+            for (var k = 0; k < recoveryButtons.length; k++) {
+                recoveryButtons[k].addEventListener('click', function (event) {
+                    recoveryAction(event.currentTarget.getAttribute('data-recovery-action'));
+                });
+            }
+            $('load-audits').addEventListener('click', loadAudits);
+            $('export-audits').addEventListener('click', exportAudits);
+            $('run-api').addEventListener('click', runApi);
+
+            loadScenes();
+        });
+    })();
+</script>
+</body>
+</html>

@@ -66,6 +66,9 @@ public class AdminConsoleProperties {
     /** DB_ONLY 槽恢复编排配置。 */
     private SlotRecovery slotRecovery = new SlotRecovery();
 
+    /** 管理后台 Web UI 配置。 */
+    private Ui ui = new Ui();
+
     /** 管理后台安全配置。 */
     private Security security = new Security();
 
@@ -125,6 +128,14 @@ public class AdminConsoleProperties {
         return slotRecovery;
     }
 
+    public Ui getUi() {
+        return ui;
+    }
+
+    public void setUi(Ui ui) {
+        this.ui = ui == null ? new Ui() : ui;
+    }
+
     public void setSlotRecovery(SlotRecovery slotRecovery) {
         this.slotRecovery = slotRecovery == null
                 ? new SlotRecovery() : slotRecovery;
@@ -149,6 +160,33 @@ public class AdminConsoleProperties {
 
     public void setSecurity(Security security) {
         this.security = security == null ? new Security() : security;
+    }
+
+    /**
+     * 管理后台 Web UI 配置。
+     *
+     * <p>Web UI 是控制台入口，不参与发号正确性。默认开启可以降低本地
+     * 验证和应急排障成本；生产环境如需只保留 API，可显式设置
+     * {@code aegis.id.admin.ui.enabled=false}。</p>
+     */
+    public static class Ui {
+
+        /**
+         * 是否启用内置单页控制台。
+         *
+         * <p>该开关只控制 {@code /console} 页面入口。所有管理 API 仍然
+         * 由 {@code aegis.id.admin.enabled} 与安全管理器共同控制；关闭
+         * UI 不会关闭 API，也不会改变任何权限边界。</p>
+         */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
     }
 
     /**
