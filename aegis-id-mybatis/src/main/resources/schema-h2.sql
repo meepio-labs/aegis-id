@@ -249,3 +249,40 @@ CREATE INDEX IF NOT EXISTS idx_id_slot_failover_scene_slot
 
 CREATE INDEX IF NOT EXISTS idx_id_slot_failover_scene_status
     ON id_slot_failover_session (scene_id, status, created_at_millis);
+
+-- DB_ONLY 槽恢复编排会话。active_scope 用于数据库层强制同一槽最多只有
+-- 一个非终态恢复；终态写 NULL，H2 唯一索引允许多个 NULL。
+CREATE TABLE IF NOT EXISTS id_slot_recovery_session (
+    session_id VARCHAR(36) NOT NULL,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id SMALLINT NOT NULL,
+    expected_epoch BIGINT NOT NULL,
+    expected_route_version BIGINT NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    db_authorized_end BIGINT NOT NULL,
+    new_redis_bucket VARCHAR(256) NOT NULL,
+    redis_ready_evidence VARCHAR(512),
+    old_entry_isolation_evidence VARCHAR(512),
+    recovered_route_version BIGINT NOT NULL,
+    operator VARCHAR(64) NOT NULL,
+    reason VARCHAR(512) NOT NULL,
+    error_message VARCHAR(1000),
+    created_at_millis BIGINT NOT NULL,
+    updated_at_millis BIGINT NOT NULL,
+    active_scope VARCHAR(80),
+    recorded_at TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (session_id),
+    CONSTRAINT uk_id_slot_recovery_active UNIQUE (active_scope),
+    CONSTRAINT ck_id_slot_recovery_status CHECK (
+        status IN ('CREATED', 'REDIS_READY', 'OLD_ENTRY_ISOLATED',
+                   'RECOVERING', 'RECOVERED', 'FAILED', 'CANCELED'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_id_slot_recovery_created
+    ON id_slot_recovery_session (created_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_slot_recovery_scene_slot
+    ON id_slot_recovery_session (scene_id, slot_id, created_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_slot_recovery_scene_status
+    ON id_slot_recovery_session (scene_id, status, created_at_millis);

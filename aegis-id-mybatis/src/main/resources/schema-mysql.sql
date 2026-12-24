@@ -242,3 +242,35 @@ CREATE TABLE IF NOT EXISTS id_slot_failover_session (
         status IN ('FROZEN', 'ISOLATED', 'FRONTIER_COLLECTED',
                    'PROMOTING', 'PROMOTED', 'FAILED', 'CANCELED'))
 );
+
+-- DB_ONLY 槽恢复编排会话。active_scope 是“同槽只允许一个非终态恢复”
+-- 的数据库层唯一占位：非终态写 scene_id:slot_id，终态写 NULL。
+-- MySQL 唯一索引允许多个 NULL，因此历史终态可保留，活跃会话不能并发。
+CREATE TABLE IF NOT EXISTS id_slot_recovery_session (
+    session_id CHAR(36) NOT NULL,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NOT NULL,
+    expected_epoch BIGINT UNSIGNED NOT NULL,
+    expected_route_version BIGINT UNSIGNED NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    db_authorized_end BIGINT UNSIGNED NOT NULL,
+    new_redis_bucket VARCHAR(256) NOT NULL,
+    redis_ready_evidence VARCHAR(512) NULL,
+    old_entry_isolation_evidence VARCHAR(512) NULL,
+    recovered_route_version BIGINT UNSIGNED NOT NULL,
+    operator VARCHAR(64) NOT NULL,
+    reason VARCHAR(512) NOT NULL,
+    error_message VARCHAR(1000) NULL,
+    created_at_millis BIGINT UNSIGNED NOT NULL,
+    updated_at_millis BIGINT UNSIGNED NOT NULL,
+    active_scope VARCHAR(80) NULL,
+    recorded_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (session_id),
+    UNIQUE KEY uk_id_slot_recovery_active (active_scope),
+    KEY idx_id_slot_recovery_created (created_at_millis),
+    KEY idx_id_slot_recovery_scene_slot (scene_id, slot_id, created_at_millis),
+    KEY idx_id_slot_recovery_scene_status (scene_id, status, created_at_millis),
+    CONSTRAINT ck_id_slot_recovery_status CHECK (
+        status IN ('CREATED', 'REDIS_READY', 'OLD_ENTRY_ISOLATED',
+                   'RECOVERING', 'RECOVERED', 'FAILED', 'CANCELED'))
+);

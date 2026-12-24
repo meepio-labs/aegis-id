@@ -19,7 +19,14 @@ import com.meepio.middleware.aegis.id.admin.failover.MyBatisSlotFailoverStore;
 import com.meepio.middleware.aegis.id.admin.failover.SlotEntryIsolationManager;
 import com.meepio.middleware.aegis.id.admin.failover.SlotFailoverService;
 import com.meepio.middleware.aegis.id.admin.failover.SlotFailoverStore;
+import com.meepio.middleware.aegis.id.admin.recovery.InMemorySlotRecoveryStore;
+import com.meepio.middleware.aegis.id.admin.recovery.ManualRedisRecoveryReadinessManager;
+import com.meepio.middleware.aegis.id.admin.recovery.MyBatisSlotRecoveryStore;
+import com.meepio.middleware.aegis.id.admin.recovery.RedisRecoveryReadinessManager;
+import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryService;
+import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryStore;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdSlotFailoverController;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdSlotRecoveryController;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.reconcile.CriticalReconciliationFreezeListener;
@@ -334,6 +341,75 @@ public class AegisIdAdminAutoConfiguration {
     }
 
     /**
+     * 默认 DB_ONLY 恢复会话存储。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>恢复编排显式开启后才装配；</li>
+     *   <li>存在 MyBatis 会话和事务管理器时，优先持久化到 DB；</li>
+     *   <li>否则退回内存实现，仅适合本地演示；</li>
+     *   <li>宿主自定义实现优先。</li>
+     * </ol>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.slot-recovery",
+            name = "enabled", havingValue = "true")
+    @ConditionalOnMissingBean(SlotRecoveryStore.class)
+    public SlotRecoveryStore slotRecoveryStore(
+            AdminConsoleProperties properties,
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
+        properties.validateForEnabled();
+        SqlSessionTemplate sqlSessionTemplate =
+                sqlSessionTemplateProvider.getIfAvailable();
+        PlatformTransactionManager transactionManager =
+                transactionManagerProvider.getIfAvailable();
+        if (sqlSessionTemplate != null && transactionManager != null) {
+            return new MyBatisSlotRecoveryStore(sqlSessionTemplate,
+                    new TransactionTemplate(transactionManager));
+        }
+        return new InMemorySlotRecoveryStore(
+                properties.getSlotRecovery().getCapacity());
+    }
+
+    /**
+     * 可选人工 Redis 就绪适配器。
+     *
+     * <p>只有同时显式开启 slot-recovery.enabled 和
+     * manual-readiness-enabled 才创建。该适配器不执行真实探测；宿主提供
+     * 真实 RedisRecoveryReadinessManager Bean 时会自动退让。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.slot-recovery",
+            name = {"enabled", "manual-readiness-enabled"},
+            havingValue = "true")
+    @ConditionalOnMissingBean(RedisRecoveryReadinessManager.class)
+    public RedisRecoveryReadinessManager manualRedisRecoveryReadinessManager() {
+        return new ManualRedisRecoveryReadinessManager();
+    }
+
+    /**
+     * DB_ONLY 恢复编排服务。
+     *
+     * <p>只有 Redis 就绪适配器和旧入口隔离适配器都存在时才装配。缺少任一
+     * 适配器都禁止暴露 API，避免把请求体字段误当成物理证据。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.slot-recovery",
+            name = "enabled", havingValue = "true")
+    @ConditionalOnBean({RedisRecoveryReadinessManager.class,
+            SlotEntryIsolationManager.class})
+    @ConditionalOnMissingBean
+    public SlotRecoveryService slotRecoveryService(
+            AegisIdService service,
+            RedisRecoveryReadinessManager readinessManager,
+            SlotEntryIsolationManager isolationManager,
+            SlotRecoveryStore store) {
+        return new SlotRecoveryService(service, readinessManager,
+                isolationManager, store);
+    }
+
+    /**
      * 默认内存对账报告存储。
      *
      * <p>管理后台即使未开启定时对账，也需要保留手动对账结果，供值班
@@ -479,6 +555,18 @@ public class AegisIdAdminAutoConfiguration {
                             + "AdminSecurityManager bean");
         }
         return new AegisIdSlotFailoverController(failoverService,
+                securityManager, approvalService, auditRecorder);
+    }
+
+    /** DB_ONLY 恢复编排控制器；只有服务装配成功后才暴露。 */
+    @Bean
+    @ConditionalOnBean(SlotRecoveryService.class)
+    public AegisIdSlotRecoveryController aegisIdSlotRecoveryController(
+            SlotRecoveryService recoveryService,
+            AdminSecurityManager securityManager,
+            AdminApprovalService approvalService,
+            AdminAuditRecorder auditRecorder) {
+        return new AegisIdSlotRecoveryController(recoveryService,
                 securityManager, approvalService, auditRecorder);
     }
 }

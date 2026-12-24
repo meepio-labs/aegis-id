@@ -63,6 +63,9 @@ public class AdminConsoleProperties {
     /** 槽入口隔离与 DB_ONLY 切换编排配置。 */
     private SlotFailover slotFailover = new SlotFailover();
 
+    /** DB_ONLY 槽恢复编排配置。 */
+    private SlotRecovery slotRecovery = new SlotRecovery();
+
     /** 管理后台安全配置。 */
     private Security security = new Security();
 
@@ -118,6 +121,15 @@ public class AdminConsoleProperties {
         return slotFailover;
     }
 
+    public SlotRecovery getSlotRecovery() {
+        return slotRecovery;
+    }
+
+    public void setSlotRecovery(SlotRecovery slotRecovery) {
+        this.slotRecovery = slotRecovery == null
+                ? new SlotRecovery() : slotRecovery;
+    }
+
     public void setSlotFailover(SlotFailover slotFailover) {
         this.slotFailover = slotFailover == null
                 ? new SlotFailover() : slotFailover;
@@ -168,6 +180,7 @@ public class AdminConsoleProperties {
         }
         incident.validateForEnabled();
         slotFailover.validateForEnabled(enabled);
+        slotRecovery.validateForEnabled();
         security.validateForEnabled(this);
     }
 
@@ -422,6 +435,73 @@ public class AdminConsoleProperties {
             if (!adminEnabled && (enabled || manualIsolationEnabled)) {
                 // 管理后台整体关闭时允许保留预配置，但相关 Bean 不会创建。
                 // 这里不抛错，便于宿主在环境配置中提前声明未来能力。
+            }
+        }
+    }
+
+    /**
+     * DB_ONLY 槽恢复编排配置。
+     *
+     * <p>该能力默认关闭。恢复前必须证明新 Redis bucket 可用并隔离旧入口；
+     * manual-readiness-enabled 只登记人工证据，不执行真实探测，生产应
+     * 提供 RedisRecoveryReadinessManager Bean。</p>
+     */
+    public static class SlotRecovery {
+
+        /**
+         * 是否启用 DB_ONLY 恢复编排 API。
+         *
+         * <p>启用后仍要求容器中存在 Redis 就绪适配器和入口隔离适配器；
+         * 缺少任一适配器时不会装配服务与控制器。</p>
+         */
+        private boolean enabled = false;
+
+        /** 内存会话容量；生产必须使用 MyBatis 存储。 */
+        private int capacity = 500;
+
+        /**
+         * 是否允许人工 Redis 就绪适配器。
+         *
+         * <p>该适配器不连接 Redis，只登记操作员证据，仅用于本地演练或
+         * 明确的人工应急流程，不能在生产默认开启。</p>
+         */
+        private boolean manualReadinessEnabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getCapacity() {
+            return capacity;
+        }
+
+        public void setCapacity(int capacity) {
+            this.capacity = capacity;
+        }
+
+        public boolean isManualReadinessEnabled() {
+            return manualReadinessEnabled;
+        }
+
+        public void setManualReadinessEnabled(
+                boolean manualReadinessEnabled) {
+            this.manualReadinessEnabled = manualReadinessEnabled;
+        }
+
+        /** 校验容量和人工适配器开关的一致性。 */
+        private void validateForEnabled() {
+            if (enabled && capacity <= 0) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.slot-recovery.capacity must be positive");
+            }
+            if (!enabled && manualReadinessEnabled) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.slot-recovery.manual-readiness-enabled "
+                                + "requires slot-recovery.enabled=true");
             }
         }
     }
