@@ -1,0 +1,74 @@
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/CancelSlotRecoveryRequest.java
+  h_d81984b2cbd546 1-14
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/IsolateOldEntryRequest.java
+  h_d81984b2cbd546 1-30
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/RecoverSlotRequest.java
+  h_d81984b2cbd546 1-51
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/StartSlotRecoveryRequest.java
+  h_d81984b2cbd546 1-60
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/api/VerifyRedisRecoveryRequest.java
+  h_d81984b2cbd546 1-26
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/boot/AdminConsoleProperties.java
+  h_d81984b2cbd546 66-68,124-132,183,441-507
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/boot/AegisIdAdminAutoConfiguration.java
+  h_d81984b2cbd546 22-27,29,343-411,560-571
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/InMemorySlotRecoveryStore.java
+  h_d81984b2cbd546 1-150
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/ManualRedisRecoveryReadinessManager.java
+  h_d81984b2cbd546 1-30
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/MyBatisSlotRecoveryStore.java
+  h_d81984b2cbd546 1-173
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/RedisRecoveryReadinessCommand.java
+  h_d81984b2cbd546 1-117
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/RedisRecoveryReadinessManager.java
+  h_d81984b2cbd546 1-19
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/RedisRecoveryReadinessResult.java
+  h_d81984b2cbd546 1-39
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/SlotRecoveryQuery.java
+  h_d81984b2cbd546 1-46
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/SlotRecoveryService.java
+  h_d81984b2cbd546 1-425
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/SlotRecoverySession.java
+  h_d81984b2cbd546 1-272
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/SlotRecoveryStatus.java
+  h_d81984b2cbd546 1-54
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/SlotRecoveryStore.java
+  h_d81984b2cbd546 1-38
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/entity/SlotRecoverySessionEntity.java
+  h_d81984b2cbd546 1-217
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/mapper/SlotRecoverySessionMapper.java
+  h_d81984b2cbd546 1-100
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/recovery/mapper/SlotRecoverySessionQuery.java
+  h_d81984b2cbd546 1-46
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/security/AdminPermission.java
+  h_d81984b2cbd546 52-60
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/security/AdminRole.java
+  h_d81984b2cbd546 64
+aegis-id-admin/src/main/java/com/meepio/middleware/aegis/id/admin/web/AegisIdSlotRecoveryController.java
+  h_d81984b2cbd546 1-324
+aegis-id-admin/src/test/java/com/meepio/middleware/aegis/id/admin/boot/AegisIdAdminAutoConfigurationTest.java
+  h_d81984b2cbd546 23-31,356-447,604-622
+aegis-id-admin/src/test/java/com/meepio/middleware/aegis/id/admin/recovery/MyBatisSlotRecoveryStoreTest.java
+  h_d81984b2cbd546 1-190
+aegis-id-admin/src/test/java/com/meepio/middleware/aegis/id/admin/recovery/SlotRecoveryServiceTest.java
+  h_d81984b2cbd546 1-352
+aegis-id-admin/src/test/java/com/meepio/middleware/aegis/id/admin/web/AegisIdSlotRecoveryControllerTest.java
+  h_d81984b2cbd546 1-328
+aegis-id-mybatis/src/main/resources/schema-h2.sql
+  h_d81984b2cbd546 252-288
+aegis-id-mybatis/src/main/resources/schema-mysql.sql
+  h_d81984b2cbd546 245-276
+docs/05-implementation-status.md
+  h_d81984b2cbd546 372-395
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a9d91efe76b0ad66e02c9cc7d14bb635538b002c",
+  "prompts": {},
+  "humans": {
+    "h_d81984b2cbd546": {
+      "author": "linzixiang.6 <linzixiang.6@jd.com>"
+    }
+  }
+}
