@@ -25,6 +25,7 @@ import com.meepio.middleware.aegis.id.admin.recovery.MyBatisSlotRecoveryStore;
 import com.meepio.middleware.aegis.id.admin.recovery.RedisRecoveryReadinessManager;
 import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryService;
 import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryStore;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminConsoleController;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdSlotFailoverController;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdSlotRecoveryController;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
@@ -468,6 +469,26 @@ public class AegisIdAdminAutoConfiguration {
             ObjectProvider<StrictContiguousIdService> strictServiceProvider) {
         return new BusinessIdSampleReconciler(service, reader,
                 strictServiceProvider.getIfAvailable());
+    }
+
+    /**
+     * 内置管理后台 Web UI。
+     *
+     * <p>执行边界：</p>
+     * <ul>
+     *   <li>只返回静态 HTML，不读写 DB / Redis / 权威状态；</li>
+     *   <li>页面内的所有数据请求仍走 {@code /api/**}，由服务端安全管理器
+     *       完成认证与权限判断；</li>
+     *   <li>默认开启，生产可使用 {@code aegis.id.admin.ui.enabled=false}
+     *       只保留 API 形态。</li>
+     * </ul>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.ui", name = "enabled",
+            havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean
+    public AegisIdAdminConsoleController aegisIdAdminConsoleController() {
+        return new AegisIdAdminConsoleController();
     }
 
     /**

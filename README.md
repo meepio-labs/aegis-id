@@ -46,7 +46,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-server` | 可独立部署的 REMOTE HTTP 数据面服务，内置 JDBC / MyBatis / Jedis 装配与 K8s 探针端点，并支持注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
-| `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账、CRITICAL 定时对账自动冻结、P0 事件中心、持久化操作审计和审计导出 |
+| `aegis-id-admin` | 管理控制面 HTTP API 与内置单页 Web UI：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升 / 受控切换 / 受控恢复、只读对账、业务 ID 抽样对账、CRITICAL 定时对账自动冻结、P0 事件中心、内置审批流、持久化操作审计和审计导出 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -383,6 +383,8 @@ aegis:
       audit-capacity: 500
       approval-capacity: 1000
       reconciliation-capacity: 1000
+      ui:
+        enabled: true
       incident:
         enabled: true
         capacity: 1000
@@ -439,6 +441,23 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 | 审计 | 审计列表、单条审计详情、CSV 导出 |
 | 审批 | 审批提交、通过、拒绝、撤销、单条查询、列表查询 |
 | 事件 | 事件列表、事件详情、值班接手、事件关闭 |
+
+### 内置 Web UI
+
+启用管理控制面后，浏览器访问 `/console` 即可使用内置单页控制台。页面覆盖：
+
+- 场景 / 槽位查询；
+- 手动对账与对账报告详情；
+- CRITICAL 事件接手 / 关闭；
+- 审批创建、通过、拒绝和撤销；
+- DB_ONLY 受控切换和受控恢复会话；
+- 审计列表与 CSV 导出；
+- 原生 API 调试入口。
+
+Web UI 默认开启，可通过 `aegis.id.admin.ui.enabled=false` 只保留 API。页面
+本身不保存服务端权威状态；所有数据请求仍携带 `X-Aegis-Admin-Token` 或
+宿主 SSO 凭据，并由 `AdminSecurityManager` 在服务端完成认证和授权。浏览器
+中的管理凭据仅保存在 `sessionStorage`，关闭标签页后即失效。
 
 ### 内置审批流
 

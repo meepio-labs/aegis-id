@@ -299,6 +299,13 @@
 - 默认关闭；启用后 TOKEN 模式要求非空 token，EXTERNAL 模式要求自定义
   `AdminSecurityManager`。
 - 使用常量时间比较校验 `X-Aegis-Admin-Token`。
+- 内置单页 Web UI：
+  - 管理控制面开启后访问 `/console`；
+  - 覆盖场景 / 槽位查询、手动对账、事件处置、审批流、DB_ONLY 切换 /
+    恢复会话、审计查询和 API 调试；
+  - 页面本身不保存权威状态，所有请求仍由服务端 API 认证和授权；
+  - 管理凭据仅保存在浏览器 `sessionStorage`，关闭标签页后失效；
+  - `aegis.id.admin.ui.enabled=false` 可只保留 API 形态。
 - 提供 `AdminSecurityManager` 安全 SPI：
   - `authenticate` 把请求凭据解析为服务端可信主体；
   - `requirePermission` 按能力权限授权；
@@ -493,7 +500,7 @@
 | server | 17 个测试通过（含 REMOTE 数据面、注册生命周期、数据源装配、MyBatis 装配和 K8s 探针） |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
-| admin | 101 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结和事件中心） |
+| admin | 138 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、DB_ONLY 恢复编排和 Web UI） |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -571,14 +578,12 @@ public interface RedisScriptExecutor {
 ### epoch 与 DB_ONLY 编排边界
 
 冻结 → 隔离旧入口 → 收集前沿 → 提升代次的控制面状态机已实现，并已
-持久化到 `id_slot_failover_session`。DB_ONLY → NORMAL 也已提供独立的
-受控恢复原语和管理 API。但以下能力仍未实现：
+持久化到 `id_slot_failover_session`。DB_ONLY → NORMAL 的独立恢复编排
+会话也已实现，并持久化到 `id_slot_recovery_session`。但以下能力仍未实现：
 
 - 统一代理 / 路由开关层面的真实旧连接隔离适配器；
 - 旧 owner 在网络层的批量拒绝与下线确认；
-- 与 `SlotFailoverService` 同级的 DB_ONLY 恢复编排会话，包括前置检查、
-  Redis 连通性验证、物理旧入口隔离证据和时间线留痕；
-- 管理后台 UI 的分步向导与会话时间线展示；
+- 生产级 Redis 健康探测适配器（当前提供人工演练实现与 SPI）；
 - DB_ONLY 恢复前对新 Redis bucket 的自动健康探测与路由发布校验。
 
 注意：`promoteEpochToDbOnly` 只推进 DB 权威状态和路由审计记录。编排层
@@ -593,23 +598,22 @@ public interface RedisScriptExecutor {
 ### 对账与观测
 
 核心只读对账器、结构化报告、告警监听器、可调度 Job 和 Boot 定时对账自动装配
-已实现，并补充了执行记录、结果 / 差异 / 耗时指标和管理 API 查询。尚未实现：
+已实现，并补充了执行记录、结果 / 差异 / 耗时指标、管理 API 查询和 Web UI
+基础查询入口。尚未实现：
 
-- 管理后台的对账报告页面；
 - 业务抽样对账报告的持久化和独立检索；
 - 重复、跳号、停滞和恢复延迟报表；
-- 事件中心页面、Runbook 时间线页面和业务补偿工单的自动编排。
+- Runbook 时间线页面和业务补偿工单的自动编排。
 
 ### 管理后台 UI 与生产级权限
 
-最小管理控制面 HTTP API 已实现，但产品级管理后台尚未实现。还缺：
+最小管理控制面 HTTP API 和内置单页 Web UI 已实现。产品级管理后台仍需补齐：
 
-- Web UI；
 - 公司 SSO / RBAC 的具体适配（安全 SPI 已提供）；
 - 公司统一审批平台的接入适配（内置审批 API 与存储 SPI 已提供）；
 - 异步审计导出任务和长周期留存治理；
 - 批量巡检、容量报表和告警工作台；
-- 审批待办页面和更多高危动作的审批编排。
+- 更细粒度的分步向导、时间线展示和更多高危动作的审批编排。
 
 ### 严格连号
 
@@ -650,7 +654,7 @@ public interface RedisScriptExecutor {
 1. 为 Jedis / Lettuce / Redisson 适配器补充真实 Redis 压测和代理拓扑支持。
 2. 用真实 Redis Cluster / Sentinel 验证 Lua 脚本、hash tag、拓扑重定向和主从切换。
 3. 接入真实入口隔离适配器，并完成 DB_ONLY 恢复 NORMAL 的完整编排与演练。
-4. 实现管理后台 UI 和生产级重复、跳号、停滞、恢复延迟报表。
+4. 在内置 Web UI 上补齐生产级重复、跳号、停滞、恢复延迟和容量报表。
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。

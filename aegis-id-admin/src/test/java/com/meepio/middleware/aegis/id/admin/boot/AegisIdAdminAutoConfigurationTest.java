@@ -2,6 +2,7 @@ package com.meepio.middleware.aegis.id.admin.boot;
 
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdIncidentController;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminConsoleController;
 import com.meepio.middleware.aegis.id.admin.security.AdminPermission;
 import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
 import com.meepio.middleware.aegis.id.admin.security.AdminRole;
@@ -125,6 +126,40 @@ public class AegisIdAdminAutoConfigurationTest {
         assertTrue(context.getBean(AdminApprovalStore.class)
                 instanceof InMemoryAdminApprovalStore);
         assertNotNull(context.getBean(AdminApprovalService.class));
+    }
+
+    /**
+     * 管理后台 Web UI 默认随控制面一起开启。
+     *
+     * <p>页面本身不包含机密，所有 API 仍需携带凭据；默认开启便于本地
+     * 验证和应急排障。</p>
+     */
+    @Test
+    public void shouldCreateConsoleControllerByDefault() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        assertNotNull(context.getBean(AegisIdAdminConsoleController.class));
+    }
+
+    /**
+     * 宿主可以显式关闭 Web UI，只保留 HTTP API。
+     *
+     * <p>该开关只影响 /console 页面入口，不会影响任何管理 API 的装配，
+     * 也不会改变认证和权限边界。</p>
+     */
+    @Test
+    public void shouldDisableConsoleControllerWhenConfigured() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token",
+                "--aegis.id.admin.ui.enabled=false");
+
+        try {
+            context.getBean(AegisIdAdminConsoleController.class);
+            fail("console controller must not be created when UI is disabled");
+        } catch (Exception expected) {
+            // expected: BeanFactory 会抛 NoSuchBeanDefinitionException。
+        }
     }
 
     /**
