@@ -395,6 +395,41 @@
                 </div>
                 <div id="report-result" class="result"></div>
             </div>
+            <div class="card">
+                <h2>触发业务抽样对账</h2>
+                <p>读取宿主提供的业务样本并解释 ID 槽位、授权与拆段观测。该动作只读，不会自动冻结槽位或提升 epoch。</p>
+                <div class="fields">
+                    <div class="field"><label>sceneId</label><input id="business-scene"></div>
+                    <div class="field"><label>sampleLimit</label><input id="business-limit" type="number" min="1" max="10000" value="100"></div>
+                    <div class="field wide"><label>reason</label><input id="business-reason"></div>
+                </div>
+                <div class="actions">
+                    <button id="run-business-reconcile">执行业务对账</button>
+                </div>
+                <div id="business-reconcile-result" class="result"></div>
+            </div>
+            <div class="card wide">
+                <h2>业务对账报告历史</h2>
+                <p>报告摘要与差异明细在触发成功后持久化。历史记录用于复盘，不代表槽位当前实时状态。</p>
+                <div class="fields">
+                    <div class="field"><label>limit</label><input id="business-report-limit" type="number" min="1" max="1000" value="100"></div>
+                    <div class="field"><label>sceneId</label><input id="business-report-scene"></div>
+                </div>
+                <div class="actions">
+                    <button id="load-business-reports">刷新业务报告</button>
+                </div>
+                <div id="business-reports-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>查询业务对账详情</h2>
+                <div class="fields">
+                    <div class="field"><label>reportId</label><input id="business-report-id"></div>
+                </div>
+                <div class="actions">
+                    <button id="load-business-report">查询业务报告</button>
+                </div>
+                <div id="business-report-result" class="result"></div>
+            </div>
         </div>
     </section>
 
@@ -864,6 +899,48 @@
             });
         }
 
+        function runBusinessReconcile() {
+            var scene = value('business-scene');
+            if (scene === '') {
+                throw new Error('sceneId 不能为空');
+            }
+            var reason = value('business-reason');
+            if (reason === '') {
+                throw new Error('reason 不能为空');
+            }
+            var body = {
+                sceneId: scene,
+                sampleLimit: requiredNumber('business-limit', 'sampleLimit'),
+                reason: reason
+            };
+            run('business-reconcile-result', function () {
+                return request('POST', '/api/business-reconciliations', body);
+            });
+        }
+
+        function loadBusinessReports() {
+            var limit = requiredNumber('business-report-limit', 'limit');
+            var scene = value('business-report-scene');
+            var path = '/api/business-reconciliations?limit=' + limit;
+            if (scene !== '') {
+                path += '&sceneId=' + encodeURIComponent(scene);
+            }
+            run('business-reports-result', function () {
+                return request('GET', path);
+            });
+        }
+
+        function loadBusinessReport() {
+            var reportId = value('business-report-id');
+            if (reportId === '') {
+                throw new Error('reportId 不能为空');
+            }
+            run('business-report-result', function () {
+                return request('GET', '/api/business-reconciliations/'
+                    + encodeURIComponent(reportId));
+            });
+        }
+
         function loadIncidents() {
             var query = '/api/incidents?limit=100';
             var status = value('incident-status');
@@ -1131,6 +1208,9 @@
             $('load-reconciliations').addEventListener('click', loadReconciliations);
             $('run-reconcile').addEventListener('click', runReconcile);
             $('load-report').addEventListener('click', loadReport);
+            $('run-business-reconcile').addEventListener('click', runBusinessReconcile);
+            $('load-business-reports').addEventListener('click', loadBusinessReports);
+            $('load-business-report').addEventListener('click', loadBusinessReport);
             $('load-incidents').addEventListener('click', loadIncidents);
             $('ack-incident').addEventListener('click', function () {
                 incidentAction('acknowledge');

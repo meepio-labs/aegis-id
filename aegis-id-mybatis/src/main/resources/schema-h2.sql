@@ -286,3 +286,47 @@ CREATE INDEX IF NOT EXISTS idx_id_slot_recovery_scene_slot
 
 CREATE INDEX IF NOT EXISTS idx_id_slot_recovery_scene_status
     ON id_slot_recovery_session (scene_id, status, created_at_millis);
+
+-- 业务 ID 抽样对账报告摘要。
+-- 与单槽对账执行记录分开保存，避免把“平台状态对账”和“业务落库抽样”
+-- 两种不同语义混在同一张表。
+CREATE TABLE IF NOT EXISTS id_business_reconciliation_report (
+    report_id VARCHAR(36) NOT NULL,
+    scene_id VARCHAR(64) NOT NULL,
+    scene_mode VARCHAR(32) NOT NULL,
+    source_name VARCHAR(128) NOT NULL,
+    sample_count INT NOT NULL,
+    checked_at TIMESTAMP(3) NOT NULL,
+    healthy BOOLEAN NOT NULL,
+    critical BOOLEAN NOT NULL,
+    info_count INT NOT NULL,
+    warn_count INT NOT NULL,
+    critical_count INT NOT NULL,
+    issue_count INT NOT NULL,
+    recorded_at TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (report_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_id_business_reconciliation_scene_time
+    ON id_business_reconciliation_report (scene_id, checked_at);
+
+CREATE INDEX IF NOT EXISTS idx_id_business_reconciliation_time
+    ON id_business_reconciliation_report (checked_at);
+
+-- 业务抽样对账差异明细。
+-- issue_seq 保留报告生成时的顺序，便于复盘时还原样本处理过程。
+CREATE TABLE IF NOT EXISTS id_business_reconciliation_issue (
+    report_id VARCHAR(36) NOT NULL,
+    issue_seq SMALLINT NOT NULL,
+    code VARCHAR(64) NOT NULL,
+    severity VARCHAR(16) NOT NULL,
+    message VARCHAR(1000) NOT NULL,
+    expected VARCHAR(512),
+    observed VARCHAR(512),
+    PRIMARY KEY (report_id, issue_seq),
+    CONSTRAINT fk_id_business_issue_report FOREIGN KEY (report_id)
+        REFERENCES id_business_reconciliation_report (report_id)
+        ON DELETE CASCADE,
+    CONSTRAINT ck_id_business_severity CHECK (
+        severity IN ('INFO', 'WARN', 'CRITICAL'))
+);

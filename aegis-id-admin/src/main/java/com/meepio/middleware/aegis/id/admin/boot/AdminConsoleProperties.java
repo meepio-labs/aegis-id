@@ -54,6 +54,15 @@ public class AdminConsoleProperties {
      */
     private int reconciliationCapacity = 1000;
 
+    /**
+     * 内存业务 ID 抽样对账报告容量。
+     *
+     * <p>仅影响默认 InMemoryBusinessIdSampleReportStore。容量满时淘汰最旧
+     * 报告，保证本地演示进程不会无限占用内存；生产环境存在 MyBatis
+     * 基础设施时会自动使用 DB 持久化实现，不受该值限制。</p>
+     */
+    private int businessReconciliationCapacity = 1000;
+
     /** 定时对账 CRITICAL 自动止血配置。 */
     private AutoFreeze autoFreeze = new AutoFreeze();
 
@@ -113,6 +122,15 @@ public class AdminConsoleProperties {
 
     public void setReconciliationCapacity(int reconciliationCapacity) {
         this.reconciliationCapacity = reconciliationCapacity;
+    }
+
+    public int getBusinessReconciliationCapacity() {
+        return businessReconciliationCapacity;
+    }
+
+    public void setBusinessReconciliationCapacity(
+            int businessReconciliationCapacity) {
+        this.businessReconciliationCapacity = businessReconciliationCapacity;
     }
 
     public AutoFreeze getAutoFreeze() {
@@ -223,6 +241,10 @@ public class AdminConsoleProperties {
         if (reconciliationCapacity <= 0) {
             throw new IllegalStateException(
                     "aegis.id.admin.reconciliation-capacity must be positive");
+        }
+        if (businessReconciliationCapacity <= 0) {
+            throw new IllegalStateException(
+                    "aegis.id.admin.business-reconciliation-capacity must be positive");
         }
         if (approvalCapacity <= 0) {
             throw new IllegalStateException(

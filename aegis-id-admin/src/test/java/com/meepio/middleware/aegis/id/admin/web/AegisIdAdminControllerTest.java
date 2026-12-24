@@ -47,6 +47,8 @@ import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSample;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReader;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReconciler;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.business.InMemoryBusinessIdSampleReportStore;
 import com.meepio.middleware.aegis.id.core.segment.DefaultSegmentAllocator;
 import com.meepio.middleware.aegis.id.core.segment.InMemoryAtomicSegmentStore;
 import com.meepio.middleware.aegis.id.core.segment.InstallSegmentCommand;
@@ -255,6 +257,116 @@ public class AegisIdAdminControllerTest {
                 audit.getOperationType());
         org.junit.Assert.assertEquals(AdminAuditStatus.SUCCESS, audit.getStatus());
         org.junit.Assert.assertEquals("admin", audit.getOperator());
+    }
+
+    /**
+     * 业务对账报告必须先生成、再持久化，并能通过历史接口独立查询。
+     *
+     * <p>执行链路：</p>
+     * <ol>
+     *   <li>提供业务样本 Reader 和报告存储；</li>
+     *   <li>POST 触发业务抽样对账；</li>
+     *   <li>从存储取得 reportId，证明报告已经落库；</li>
+     *   <li>GET 列表和详情都能返回同一份报告。</li>
+     * </ol>
+     */
+    @Test
+    public void shouldPersistBusinessReportAndExposeHistoryApi() throws Exception {
+        seedExplainedOrderScene();
+        InMemoryBusinessIdSampleReportStore businessReportStore =
+                new InMemoryBusinessIdSampleReportStore(10);
+        BusinessIdSampleReconciler businessReconciler = new BusinessIdSampleReconciler(
+                service, new FixedBusinessReader(Arrays.asList(
+                        new BusinessIdSample("order", "order-001", 3L << 55, 1L),
+                        new BusinessIdSample("order", "order-002",
+                                (3L << 55) | 1L, 2L))),
+                null);
+        AegisIdAdminController controller = new AegisIdAdminController(
+                service, reconciler, reportStore,
+                new StaticTokenAdminSecurityManager(
+                        new AdminTokenVerifier(TOKEN), "admin", "Admin",
+                        AdminRole.ADMIN, "TEST_TOKEN"),
+                null, businessReconciler, businessReportStore,
+                approvalService, auditRecorder);
+        MockMvc businessMockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new AdminApiExceptionHandler())
+                .build();
+
+        businessMockMvc.perform(post("/api/business-reconciliations")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                businessReconcileRequest("order", 100))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
+
+        BusinessIdSampleReportStore expectedStore = businessReportStore;
+        String reportId = expectedStore.list(1, null).get(0).getReportId();
+
+        businessMockMvc.perform(get("/api/business-reconciliations")
+                        .queryParam("limit", "10")
+                        .queryParam("sceneId", "order")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].reportId").value(reportId))
+                .andExpect(jsonPath("$[0].sceneId").value("order"))
+                .andExpect(jsonPath("$[0].sampleCount").value(2))
+                .andExpect(jsonPath("$[0].healthy").value(true));
+
+        businessMockMvc.perform(get("/api/business-reconciliations/{reportId}",
+                        reportId)
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reportId").value(reportId))
+                .andExpect(jsonPath("$.sceneId").value("order"))
+                .andExpect(jsonPath("$.sourceName").value("order-db"));
+    }
+
+    /**
+     * 旧构造路径没有业务报告存储时，历史查询必须显式 503。
+     *
+     * <p>不能返回空列表：空列表会让调用方误以为“没有历史报告”，而真实
+     * 语义是“平台没有装配历史查询能力”。</p>
+     */
+    @Test
+    public void shouldReturnServiceUnavailableWhenBusinessReportStoreIsMissing()
+            throws Exception {
+        mockMvc.perform(get("/api/business-reconciliations")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("RECONCILER_UNAVAILABLE"));
+    }
+
+    /** 业务对账历史列表的分页范围与其他历史接口保持一致。 */
+    @Test
+    public void shouldRejectInvalidBusinessReportPagination() throws Exception {
+        mockMvc.perform(get("/api/business-reconciliations")
+                        .queryParam("limit", "0")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_ARGUMENT"));
+    }
+
+    /** 查询不存在的业务报告必须返回 404，而不是空对象。 */
+    @Test
+    public void shouldReturnNotFoundForMissingBusinessReport() throws Exception {
+        seedExplainedOrderScene();
+        InMemoryBusinessIdSampleReportStore businessReportStore =
+                new InMemoryBusinessIdSampleReportStore(10);
+        AegisIdAdminController controller = new AegisIdAdminController(
+                service, reconciler, reportStore,
+                new StaticTokenAdminSecurityManager(
+                        new AdminTokenVerifier(TOKEN), "admin", "Admin",
+                        AdminRole.ADMIN, "TEST_TOKEN"),
+                null, null, businessReportStore, approvalService, auditRecorder);
+        MockMvc businessMockMvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new AdminApiExceptionHandler())
+                .build();
+
+        businessMockMvc.perform(get("/api/business-reconciliations/missing")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
     }
 
     /**

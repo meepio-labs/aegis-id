@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 业务 ID 采样对账器。
@@ -151,8 +152,14 @@ public final class BusinessIdSampleReconciler {
                     "source=" + sourceName + ", sceneId=" + sceneId));
         }
 
-        return new BusinessIdSampleReport(sceneId, scene.getMode(), sourceName,
-                samples.size(), System.currentTimeMillis(), issues);
+        return new BusinessIdSampleReport(
+                UUID.randomUUID().toString(),
+                sceneId,
+                scene.getMode(),
+                sourceName,
+                samples.size(),
+                System.currentTimeMillis(),
+                issues);
     }
 
     /**
