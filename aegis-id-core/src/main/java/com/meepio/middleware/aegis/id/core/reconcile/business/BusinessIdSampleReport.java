@@ -6,6 +6,7 @@ import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationSeverity;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.ArrayList;
 
 /**
  * 业务 ID 采样对账报告。
@@ -15,6 +16,9 @@ import java.util.List;
  * 人工审计或冻结流程。</p>
  */
 public final class BusinessIdSampleReport {
+    /** 业务抽样对账报告 ID，全局唯一，用于历史查询和审计关联。 */
+    private final String reportId;
+
     /** 被对账的场景 ID。 */
     private final String sceneId;
 
@@ -33,15 +37,22 @@ public final class BusinessIdSampleReport {
     /** 结构化差异列表，顺序与样本处理顺序保持一致。 */
     private final List<ReconciliationIssue> issues;
 
-    public BusinessIdSampleReport(String sceneId, IdMode mode, String sourceName,
+    public BusinessIdSampleReport(String reportId, String sceneId, IdMode mode,
+                                  String sourceName,
                                   int sampleCount, long checkedAtMillis,
                                   List<ReconciliationIssue> issues) {
+        this.reportId = reportId;
         this.sceneId = sceneId;
         this.mode = mode;
         this.sourceName = sourceName;
         this.sampleCount = sampleCount;
         this.checkedAtMillis = checkedAtMillis;
-        this.issues = Collections.unmodifiableList(issues);
+        this.issues = Collections.unmodifiableList(
+                new ArrayList<ReconciliationIssue>(issues));
+    }
+
+    public String getReportId() {
+        return reportId;
     }
 
     public String getSceneId() {
@@ -66,6 +77,36 @@ public final class BusinessIdSampleReport {
 
     public List<ReconciliationIssue> getIssues() {
         return issues;
+    }
+
+    /** 差异总数，用于列表页摘要和持久化表的快速统计。 */
+    public int getIssueCount() {
+        return issues.size();
+    }
+
+    /** INFO 差异数量，表示说明性观测，不影响健康判定。 */
+    public int getInfoCount() {
+        return countSeverity(ReconciliationSeverity.INFO);
+    }
+
+    /** WARN 差异数量，表示需要关注但不一定立即止损。 */
+    public int getWarnCount() {
+        return countSeverity(ReconciliationSeverity.WARN);
+    }
+
+    /** CRITICAL 差异数量，表示疑似重复、越界或状态不可解释。 */
+    public int getCriticalCount() {
+        return countSeverity(ReconciliationSeverity.CRITICAL);
+    }
+
+    private int countSeverity(ReconciliationSeverity target) {
+        int count = 0;
+        for (ReconciliationIssue issue : issues) {
+            if (issue.getSeverity() == target) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /** 无 WARN / CRITICAL 时返回 true；INFO 不影响健康判定。 */

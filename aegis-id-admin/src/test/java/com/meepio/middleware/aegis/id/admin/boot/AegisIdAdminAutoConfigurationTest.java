@@ -11,6 +11,7 @@ import com.meepio.middleware.aegis.id.admin.web.AdminAuthenticationException;
 import com.meepio.middleware.aegis.id.admin.web.AdminAuthorizationException;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.MyBatisAdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.business.MyBatisBusinessIdSampleReportStore;
 import com.meepio.middleware.aegis.id.admin.reconcile.CriticalReconciliationFreezeListener;
 import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
 import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalStore;
@@ -39,6 +40,8 @@ import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSample;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReader;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReconciler;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.business.InMemoryBusinessIdSampleReportStore;
 import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
 import com.meepio.middleware.aegis.id.core.service.InMemoryAegisIdService;
 import com.meepio.middleware.aegis.id.core.model.Scene;
@@ -344,6 +347,29 @@ public class AegisIdAdminAutoConfigurationTest {
     }
 
     /**
+     * 默认业务对账报告存储必须存在，并注入控制面。
+     *
+     * <p>没有 MyBatis 基础设施时退回内存实现是本地演示语义。关键断言是
+     * Bean 不能缺失：否则 POST 能返回报告，但历史列表永远 503，形成
+     * “操作成功但证据不可查”的隐性行为。</p>
+     */
+    @Test
+    public void shouldCreateAndInjectInMemoryBusinessReportStoreByDefault() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        BusinessIdSampleReportStore store =
+                context.getBean(BusinessIdSampleReportStore.class);
+        AegisIdAdminController controller =
+                context.getBean(AegisIdAdminController.class);
+        Object injected = ReflectionTestUtils.getField(
+                controller, "businessReportStore");
+
+        assertTrue(store instanceof InMemoryBusinessIdSampleReportStore);
+        assertTrue(injected == store);
+    }
+
+    /**
      * 宿主已经提供 MyBatis 会话与事务管理器时，默认审计应自动切换为
      * DB 追加式实现。
      *
@@ -497,6 +523,31 @@ public class AegisIdAdminAutoConfigurationTest {
 
         assertTrue(store instanceof MyBatisSlotRecoveryStore);
         assertNotNull(context.getBean(SlotRecoveryService.class));
+    }
+
+    /**
+     * 有 MyBatis 基础设施时，业务对账报告必须持久化。
+     *
+     * <p>业务抽样报告常用于事故复盘。如果这里仍退回内存实现，服务重启后
+     * 将无法回答 CRITICAL 是何时发现、来自哪个业务数据源。</p>
+     */
+    @Test
+    public void shouldUseMyBatisBusinessReportStoreWhenInfrastructureExists() {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, MyBatisConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        BusinessIdSampleReportStore store =
+                context.getBean(BusinessIdSampleReportStore.class);
+        AegisIdAdminController controller =
+                context.getBean(AegisIdAdminController.class);
+        Object injected = ReflectionTestUtils.getField(
+                controller, "businessReportStore");
+
+        assertTrue(store instanceof MyBatisBusinessIdSampleReportStore);
+        assertTrue(injected == store);
     }
 
     private ConfigurableApplicationContext run(String... properties) {

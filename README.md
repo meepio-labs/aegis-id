@@ -46,7 +46,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-server` | 可独立部署的 REMOTE HTTP 数据面服务，内置 JDBC / MyBatis / Jedis 装配与 K8s 探针端点，并支持注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
-| `aegis-id-admin` | 管理控制面 HTTP API 与内置单页 Web UI：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升 / 受控切换 / 受控恢复、只读对账、业务 ID 抽样对账、CRITICAL 定时对账自动冻结、P0 事件中心、内置审批流、持久化操作审计和审计导出 |
+| `aegis-id-admin` | 管理控制面 HTTP API 与内置单页 Web UI：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升 / 受控切换 / 受控恢复、只读对账、业务 ID 抽样对账与历史报告检索、CRITICAL 定时对账自动冻结、P0 事件中心、内置审批流、持久化操作审计和审计导出 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -466,7 +466,7 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 | 观测 | 重复 / 跳号 / 停滞 / 恢复延迟 / 容量生产报表 |
 | 场景操作 | 创建场景、创建槽、关闭场景 |
 | 槽操作 | 冻结、恢复、提升 DB_ONLY |
-| 对账 | 单槽只读对账、业务 ID 抽样对账、最近执行记录列表、单条执行记录详情 |
+| 对账 | 单槽只读对账、业务 ID 抽样对账、最近执行记录列表、单条执行记录详情、业务抽样报告历史列表与详情 |
 | 审计 | 审计列表、单条审计详情、CSV 导出 |
 | 审批 | 审批提交、通过、拒绝、撤销、单条查询、列表查询 |
 | 事件 | 事件列表、事件详情、值班接手、事件关闭 |
@@ -575,8 +575,17 @@ alloc 观测解释；`STRICT_CONTIGUOUS` 场景要求 `slot=0`，且 sequence �
 严格序列当前值。
 
 该接口同样保持只读。当前业务抽样报告只在响应中返回并写入操作审计，不会写入
-`ReconciliationReportStore` 的历史表；发现 CRITICAL 也不会自动冻结槽或提升
-epoch。
+单槽对账执行历史表；报告摘要与差异明细会写入
+`id_business_reconciliation_report` / `id_business_reconciliation_issue`，
+并可通过以下接口独立检索：
+
+```text
+GET /api/business-reconciliations
+GET /api/business-reconciliations/{reportId}
+```
+
+业务抽样报告是事后审计证据，不代表槽位实时状态；发现 CRITICAL 也不会自动
+冻结槽或提升 epoch。
 
 ### CRITICAL 事件中心
 
@@ -857,7 +866,7 @@ mvn -o test
 
 最近一次全量验证结果：
 
-- core：41 个测试（含对账器、业务 ID 抽样对账、执行记录、场景 / 槽查询、多监听器异常隔离与任务异常隔离）
+- core：49 个测试（含对账器、业务 ID 抽样对账、执行记录、场景 / 槽查询、多监听器异常隔离与任务异常隔离，以及业务报告内存存储的幂等恢复、容量淘汰和查询）
 - mybatis：22 个 H2 集成测试（含严格连号、场景 / 槽查询和对账报告持久化）
 - redis：6 个测试，包含 Socket + RESP 协议测试
 - redis-jedis：7 个自动装配与执行器测试
@@ -868,7 +877,7 @@ mvn -o test
 - server：17 个 REMOTE 数据面 / 注册生命周期 / 数据源装配 / MyBatis 装配 / K8s 探针测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
-- admin：147 个管理控制面测试（含业务抽样对账、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心和生产观测报表）
+- admin：156 个管理控制面测试（含业务抽样对账、业务报告持久化与历史查询、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心和生产观测报表）
 - drill：6 个协议故障演练测试
 - example：编译通过
 
@@ -890,7 +899,7 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 适配器的代理和公司统一 Redis SDK 接入（单机、Cluster、Sentinel 自动装配已提供，真实 Cluster / Sentinel 故障演练未完成）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- 业务抽样对账报告的持久化、Runbook 时间线页面和长周期报表留存（生产观测报表 API 与 Web UI 已实现）
+- Runbook 时间线页面、业务补偿工单编排和长周期报表留存（业务抽样报告持久化与历史检索、生产观测报表 API 与 Web UI 已实现）
 - 公司 SSO / RBAC 具体适配、公司统一审批平台适配和异步审计导出任务
 - 完整故障注入演练
 - gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练

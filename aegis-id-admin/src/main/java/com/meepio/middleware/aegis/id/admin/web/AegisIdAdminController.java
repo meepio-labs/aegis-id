@@ -49,6 +49,7 @@ import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReconciler;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReport;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReportStore;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -136,6 +137,15 @@ public final class AegisIdAdminController {
      * 返回一个没有采样的假健康报告。</p>
      */
     private final BusinessIdSampleReconciler businessIdSampleReconciler;
+
+    /**
+     * 业务 ID 抽样对账报告存储。
+     *
+     * <p>可为 null：旧装配路径没有报告存储时，手动业务对账仍能执行并返回
+     * 报告，但不会保留历史。新自动装配会优先注入 MyBatis 持久化实现；
+     * 缺少 DB 基础设施时退回内存实现，仅用于本地演示。</p>
+     */
+    private final BusinessIdSampleReportStore businessReportStore;
 
     public AegisIdAdminController(AegisIdService service, SegmentReconciler reconciler,
                                   AdminTokenVerifier tokenVerifier,
@@ -259,6 +269,37 @@ public final class AegisIdAdminController {
                                   BusinessIdSampleReconciler businessIdSampleReconciler,
                                   AdminApprovalService approvalService,
                                   AdminAuditRecorder auditRecorder) {
+        this(service, reconciler, reportStore, securityManager,
+                strictContiguousIdService, businessIdSampleReconciler,
+                null, approvalService, auditRecorder);
+    }
+
+    /**
+     * 创建带审批服务和业务对账报告存储的完整控制器。
+     *
+     * <p>这是当前生产装配入口。业务对账报告属于事后审计证据，不参与
+     * 发号权威状态；存储失败时本次管理操作会失败，避免“接口返回成功但
+     * 历史报告丢失”的不可解释状态。</p>
+     *
+     * @param service 发号服务
+     * @param reconciler 单槽只读对账器，可为 null
+     * @param reportStore 单槽对账报告存储，可为 null
+     * @param securityManager 安全管理器
+     * @param strictContiguousIdService 严格连号独立服务，可为 null
+     * @param businessIdSampleReconciler 业务 ID 采样对账器，可为 null
+     * @param businessReportStore 业务 ID 采样对账报告存储，可为 null
+     * @param approvalService 内置审批服务，不可为 null
+     * @param auditRecorder 控制操作审计
+     */
+    public AegisIdAdminController(AegisIdService service,
+                                  SegmentReconciler reconciler,
+                                  ReconciliationReportStore reportStore,
+                                  AdminSecurityManager securityManager,
+                                  StrictContiguousIdService strictContiguousIdService,
+                                  BusinessIdSampleReconciler businessIdSampleReconciler,
+                                  BusinessIdSampleReportStore businessReportStore,
+                                  AdminApprovalService approvalService,
+                                  AdminAuditRecorder auditRecorder) {
         if (service == null) {
             throw new IllegalArgumentException("service must not be null");
         }
@@ -280,6 +321,7 @@ public final class AegisIdAdminController {
         this.approvalService = approvalService;
         this.strictContiguousIdService = strictContiguousIdService;
         this.businessIdSampleReconciler = businessIdSampleReconciler;
+        this.businessReportStore = businessReportStore;
     }
 
     /**
@@ -848,7 +890,8 @@ public final class AegisIdAdminController {
      *   <li>校验 sceneId 与 sampleLimit，避免误扫业务库；</li>
      *   <li>检查宿主是否提供 BusinessIdSampleReader；未提供时返回 503；</li>
      *   <li>读取业务样本并逐条解释 slot、sequence、range、alloc 状态；</li>
-     *   <li>返回结构化报告并写管理审计。</li>
+     *   <li>返回结构化报告；装配了报告存储时同步落库；</li>
+     *   <li>写管理审计。</li>
      * </ol>
      *
      * <p>该操作保持只读。即使报告存在 CRITICAL，平台也不会自动冻结槽或
@@ -871,10 +914,57 @@ public final class AegisIdAdminController {
                 request, principal, new AdminAction<BusinessIdSampleReport>() {
                     @Override
                     public BusinessIdSampleReport run() {
-                        return businessIdSampleReconciler.reconcile(
+                        BusinessIdSampleReport report =
+                                businessIdSampleReconciler.reconcile(
                                 request.getSceneId(), request.getSampleLimit());
+                        // 报告先完整生成，再写入审计存储。旧构造路径没有
+                        // store 时保持向后兼容：仍返回报告，但不承诺历史可查。
+                        if (businessReportStore != null) {
+                            businessReportStore.record(report);
+                        }
+                        return report;
                     }
                 });
+    }
+
+    /**
+     * 查询最近业务 ID 抽样对账报告。
+     *
+     * <p>列表只返回报告摘要，不携带差异明细，避免一次查询拉取大 JSON。
+     * 返回顺序按报告生成时间倒序；sceneId 可选，用于按业务场景过滤。</p>
+     */
+    @GetMapping("/business-reconciliations")
+    public List<BusinessIdSampleReport> listBusinessReconciliations(
+            @RequestParam(value = "limit", defaultValue = "100") int limit,
+            @RequestParam(value = "sceneId", required = false) String sceneId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        requireAccess(token, AdminPermission.RECONCILIATION_READ);
+        if (limit <= 0 || limit > 1000) {
+            throw new IllegalArgumentException("limit must be between 1 and 1000");
+        }
+        if (businessReportStore == null) {
+            throw new AdminReconciliationUnavailableException(
+                    "Business report store is not configured");
+        }
+        return businessReportStore.list(limit, sceneId);
+    }
+
+    /** 查询单次业务 ID 抽样对账报告和差异明细。 */
+    @GetMapping("/business-reconciliations/{reportId}")
+    public BusinessIdSampleReport getBusinessReconciliation(
+            @PathVariable String reportId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token) {
+        requireAccess(token, AdminPermission.RECONCILIATION_READ);
+        if (businessReportStore == null) {
+            throw new AdminReconciliationUnavailableException(
+                    "Business report store is not configured");
+        }
+        BusinessIdSampleReport report = businessReportStore.get(reportId);
+        if (report == null) {
+            throw new AegisIdException(
+                    "business reconciliation report not found: " + reportId);
+        }
+        return report;
     }
 
     /**

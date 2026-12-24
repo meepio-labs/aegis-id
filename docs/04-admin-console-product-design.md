@@ -606,13 +606,14 @@ OPEN → PROCESSING → CLOSED
 按稳定顺序从业务库或旁路只读数据源读取有限样本。管理端调用
 `POST /api/business-reconciliations`，传入 scene、抽样数量和操作原因；
 平台校验样本是否能被场景、槽、授权边界、range 授权和 alloc 观测解释。
+报告生成后写入业务抽样报告历史，控制台提供触发、历史列表和详情查询。
 
 当前实现边界：
 
-- 只提供 API，尚未提供页面；
 - 手动对账和业务抽样对账保持只读，发现 CRITICAL 不自动提升 epoch；
 - 实时报告直接返回给调用方，操作审计记录触发者与结果；
-- 业务抽样报告尚未写入 `ReconciliationReportStore` 历史表。
+- 业务报告摘要与差异明细独立持久化，不复用单槽对账执行历史表；
+- 历史报告仅用于复盘，不代表槽位当前实时状态。
 
 ### 7.6.4 定时对账 CRITICAL 自动冻结
 
@@ -1002,6 +1003,8 @@ GET    /api/reconciliations
 POST   /api/reconciliations
 GET    /api/reconciliations/{reportId}
 POST   /api/business-reconciliations
+GET    /api/business-reconciliations
+GET    /api/business-reconciliations/{reportId}
 
 GET    /api/audits/operations
 GET    /api/audits/operations/{operationId}
@@ -1024,8 +1027,9 @@ GET    /api/approvals
 
 `POST /api/business-reconciliations` 是平台 vs 业务落库的只读抽样对账接口。
 它要求宿主提供 `BusinessIdSampleReader`，请求必须包含 `sceneId`、
-`sampleLimit` 和 `reason`。该接口当前只返回实时报告并写入操作审计，不写入
-对账执行历史，也不自动触发任何恢复动作。
+`sampleLimit` 和 `reason`。执行成功后返回实时报告，并把摘要与差异明细写入
+业务报告历史表；`GET` 两个接口用于查询最近历史和单次详情。业务报告不复用
+单槽对账执行历史表，也不自动触发任何恢复动作。
 
 场景、槽和严格连号查询的当前实现说明：
 

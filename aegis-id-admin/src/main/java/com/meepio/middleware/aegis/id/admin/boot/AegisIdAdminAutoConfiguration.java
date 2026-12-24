@@ -3,6 +3,7 @@ package com.meepio.middleware.aegis.id.admin.boot;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.InMemoryAdminAuditRecorder;
 import com.meepio.middleware.aegis.id.admin.audit.MyBatisAdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.business.MyBatisBusinessIdSampleReportStore;
 import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalService;
 import com.meepio.middleware.aegis.id.admin.approval.AdminApprovalStore;
 import com.meepio.middleware.aegis.id.admin.approval.InMemoryAdminApprovalStore;
@@ -42,6 +43,8 @@ import com.meepio.middleware.aegis.id.core.reconcile.ReconciliationReportStore;
 import com.meepio.middleware.aegis.id.core.reconcile.SegmentReconciler;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReader;
 import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReconciler;
+import com.meepio.middleware.aegis.id.core.reconcile.business.BusinessIdSampleReportStore;
+import com.meepio.middleware.aegis.id.core.reconcile.business.InMemoryBusinessIdSampleReportStore;
 import com.meepio.middleware.aegis.id.core.strict.StrictContiguousIdService;
 import com.meepio.middleware.aegis.id.core.segment.SegmentAllocator;
 import org.springframework.beans.factory.ObjectProvider;
@@ -474,6 +477,38 @@ public class AegisIdAdminAutoConfiguration {
     }
 
     /**
+     * 默认业务 ID 抽样对账报告存储。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>宿主自定义 Bean 存在时直接退让；</li>
+     *   <li>存在 MyBatis 会话与事务管理器时，选择 DB 持久化实现；</li>
+     *   <li>否则退回内存实现，仅用于本地演示或最小控制面验证。</li>
+     * </ol>
+     *
+     * <p>业务对账报告是事故复盘证据。生产环境应确保 MyBatis 基础设施
+     * 存在，避免服务重启后无法解释“当时为什么发现 CRITICAL”。</p>
+     */
+    @Bean
+    @ConditionalOnMissingBean(BusinessIdSampleReportStore.class)
+    public BusinessIdSampleReportStore businessIdSampleReportStore(
+            AdminConsoleProperties properties,
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
+        properties.validateForEnabled();
+        SqlSessionTemplate sqlSessionTemplate =
+                sqlSessionTemplateProvider.getIfAvailable();
+        PlatformTransactionManager transactionManager =
+                transactionManagerProvider.getIfAvailable();
+        if (sqlSessionTemplate != null && transactionManager != null) {
+            return new MyBatisBusinessIdSampleReportStore(sqlSessionTemplate,
+                    new TransactionTemplate(transactionManager));
+        }
+        return new InMemoryBusinessIdSampleReportStore(
+                properties.getBusinessReconciliationCapacity());
+    }
+
+    /**
      * 内置管理后台 Web UI。
      *
      * <p>执行边界：</p>
@@ -510,6 +545,7 @@ public class AegisIdAdminAutoConfiguration {
             ObjectProvider<AdminSecurityManager> securityManagerProvider,
             ObjectProvider<StrictContiguousIdService> strictServiceProvider,
             ObjectProvider<BusinessIdSampleReconciler> businessReconcilerProvider,
+            ObjectProvider<BusinessIdSampleReportStore> businessReportStoreProvider,
             AdminAuditRecorder auditRecorder,
             AdminApprovalService approvalService) {
         properties.validateForEnabled();
@@ -526,7 +562,8 @@ public class AegisIdAdminAutoConfiguration {
                 reconcilerProvider.getIfAvailable(),
                 reportStoreProvider.getIfAvailable(), securityManager,
                 strictServiceProvider.getIfAvailable(),
-                businessReconcilerProvider.getIfAvailable(), approvalService,
+                businessReconcilerProvider.getIfAvailable(),
+                businessReportStoreProvider.getIfAvailable(), approvalService,
                 auditRecorder);
     }
 

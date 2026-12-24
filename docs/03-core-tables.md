@@ -235,6 +235,59 @@
 - `issue_count` 是快照值，不能在读取时用明细行数重新推导替代审计结论。
 - `healthy / critical` 只描述本次观测，不证明故障窗口内没有重复。
 
+### 8.3 `id_business_reconciliation_report`
+
+业务 ID 抽样对账报告摘要，用于保存业务落库样本与平台观测的解释结果。
+
+| 字段 | 类型 | 约束 / 说明 |
+| --- | --- | --- |
+| `report_id` | `VARCHAR(36)` / `CHAR(36)` | PK，报告 ID |
+| `scene_id` | `VARCHAR(64)` | 被对账场景 |
+| `scene_mode` | `VARCHAR(32)` | `UNIQUE_TREND` / `STRICT_CONTIGUOUS` |
+| `source_name` | `VARCHAR(128)` | 业务样本来源名称 |
+| `sample_count` | `INT` | 实际校验样本数 |
+| `checked_at` | `TIMESTAMP(3)` / `DATETIME(3)` | 报告生成时间 |
+| `healthy` | `BOOLEAN` / `TINYINT(1)` | 无 WARN / CRITICAL |
+| `critical` | `BOOLEAN` / `TINYINT(1)` | 是否存在 CRITICAL |
+| `info_count` | `INT` | INFO 差异数 |
+| `warn_count` | `INT` | WARN 差异数 |
+| `critical_count` | `INT` | CRITICAL 差异数 |
+| `issue_count` | `INT` | 差异总数快照 |
+| `recorded_at` | `TIMESTAMP(3)` / `DATETIME(3)` | 报告落库时间 |
+
+索引：
+
+- `(scene_id, checked_at)`
+- `(checked_at)`
+
+### 8.4 `id_business_reconciliation_issue`
+
+业务抽样对账差异明细。
+
+| 字段 | 类型 | 约束 / 说明 |
+| --- | --- | --- |
+| `report_id` | `VARCHAR(36)` / `CHAR(36)` | 外键到业务报告摘要 |
+| `issue_seq` | `SMALLINT` | 同一报告内顺序，从 0 开始 |
+| `code` | `VARCHAR(64)` | 稳定错误码 |
+| `severity` | `VARCHAR(16)` | `INFO / WARN / CRITICAL` |
+| `message` | `VARCHAR(1000)` | 差异说明 |
+| `expected` | `VARCHAR(512)` | 期望值，可空 |
+| `observed` | `VARCHAR(512)` | 观测值，可空 |
+
+约束：
+
+- 主键：`(report_id, issue_seq)`
+- 外键：`report_id -> id_business_reconciliation_report(report_id)`，
+  `ON DELETE CASCADE`
+- CHECK：`severity IN ('INFO', 'WARN', 'CRITICAL')`
+
+关键规则：
+
+- 摘要与差异明细必须同事务写入；同一 `report_id` 重放时整体覆盖。
+- 该表是事后审计观测，不是发号权威状态，不能用于回收号码或推导边界。
+- 业务报告不复用 `id_reconciliation_execution`，避免混淆平台状态对账与业务
+  落库抽样两种语义。
+
 ## 9. Redis 核心结构
 
 Redis 不属于 DB 表，但与核心表强相关，单独列出。
