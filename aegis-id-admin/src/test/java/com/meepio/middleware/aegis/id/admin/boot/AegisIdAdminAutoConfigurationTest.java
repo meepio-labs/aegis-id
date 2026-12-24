@@ -21,6 +21,7 @@ import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncidentListener;
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationReportService;
 import com.meepio.middleware.aegis.id.admin.failover.ManualSlotEntryIsolationManager;
 import com.meepio.middleware.aegis.id.admin.failover.SlotEntryIsolationManager;
 import com.meepio.middleware.aegis.id.admin.recovery.InMemorySlotRecoveryStore;
@@ -30,6 +31,7 @@ import com.meepio.middleware.aegis.id.admin.recovery.RedisRecoveryReadinessManag
 import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryService;
 import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryStore;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdSlotRecoveryController;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdObservationController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -215,6 +217,23 @@ public class AegisIdAdminAutoConfigurationTest {
         } catch (Exception expected) {
             // expected: BeanFactory 会抛 NoSuchBeanDefinitionException。
         }
+    }
+
+    /**
+     * 管理后台开启时，生产观测报表必须完整装配。
+     *
+     * <p>报表是值班解释线上影响的核心入口。这里同时断言聚合服务和
+     * 只读 HTTP 控制器存在，防止出现“服务存在但控制台没有入口”的断层。
+     * 可选证据存储缺失时服务仍然可用，并在报表顶部明确标记不可用，
+     * 这个语义由 ObservationReportServiceTest 单独覆盖。</p>
+     */
+    @Test
+    public void shouldCreateObservationReportWhenAdminEnabled() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        assertNotNull(context.getBean(ObservationReportService.class));
+        assertNotNull(context.getBean(AegisIdObservationController.class));
     }
 
     /**

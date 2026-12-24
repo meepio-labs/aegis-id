@@ -66,6 +66,9 @@ public class AdminConsoleProperties {
     /** DB_ONLY 槽恢复编排配置。 */
     private SlotRecovery slotRecovery = new SlotRecovery();
 
+    /** 生产观测报表配置。 */
+    private Observation observation = new Observation();
+
     /** 管理后台 Web UI 配置。 */
     private Ui ui = new Ui();
 
@@ -126,6 +129,15 @@ public class AdminConsoleProperties {
 
     public SlotRecovery getSlotRecovery() {
         return slotRecovery;
+    }
+
+    public Observation getObservation() {
+        return observation;
+    }
+
+    public void setObservation(Observation observation) {
+        this.observation = observation == null
+                ? new Observation() : observation;
     }
 
     public Ui getUi() {
@@ -219,6 +231,7 @@ public class AdminConsoleProperties {
         incident.validateForEnabled();
         slotFailover.validateForEnabled(enabled);
         slotRecovery.validateForEnabled();
+        observation.validateForEnabled();
         security.validateForEnabled(this);
     }
 
@@ -541,6 +554,93 @@ public class AdminConsoleProperties {
                         "aegis.id.admin.slot-recovery.manual-readiness-enabled "
                                 + "requires slot-recovery.enabled=true");
             }
+        }
+    }
+
+    /**
+     * 生产观测报表配置。
+     *
+     * <p>报表是只读聚合能力，不改变任何发号状态。这里的阈值只用于把
+     * 观测值分级为 WARNING / CRITICAL，不能作为自动恢复或自动切换的依据；
+     * 所有恢复动作仍必须走故障编排、审批和审计。</p>
+     */
+    public static class Observation {
+
+        /**
+         * 槽位对账停滞告警阈值，单位毫秒。
+         *
+         * <p>超过该时间没有成功对账记录时，报表输出 STALE。该值必须大于
+         * 0，建议按定时对账周期的 2～3 倍设置，避免一次调度延迟就产生
+         * 噪音；CLOSED 场景不参与该检查。</p>
+         */
+        private long stallWarningAfterMillis = 300000L;
+
+        /**
+         * 槽内序列容量 WARNING 阈值，百分比。
+         *
+         * <p>容量口径是“预占即消耗”：maxSequence + 1 为总量，
+         * max(initialLocalSeq, currentSeq, authorizedEnd) 为已消耗量。
+         * 未实际发出的已授权尾部也会占用容量，避免报表低估耗尽风险。</p>
+         */
+        private int capacityWarnPercent = 70;
+
+        /**
+         * 槽内序列容量 CRITICAL 阈值，百分比。
+         *
+         * <p>达到该阈值属于容量事件，应立即规划新 epoch / 新 ID 规则。
+         * 平台永不回绕 localSeq；序列超过容量时报表强制 CRITICAL。</p>
+         */
+        private int capacityCriticalPercent = 90;
+
+        public long getStallWarningAfterMillis() {
+            return stallWarningAfterMillis;
+        }
+
+        public void setStallWarningAfterMillis(long stallWarningAfterMillis) {
+            this.stallWarningAfterMillis = stallWarningAfterMillis;
+        }
+
+        public int getCapacityWarnPercent() {
+            return capacityWarnPercent;
+        }
+
+        public void setCapacityWarnPercent(int capacityWarnPercent) {
+            this.capacityWarnPercent = capacityWarnPercent;
+        }
+
+        public int getCapacityCriticalPercent() {
+            return capacityCriticalPercent;
+        }
+
+        public void setCapacityCriticalPercent(
+                int capacityCriticalPercent) {
+            this.capacityCriticalPercent = capacityCriticalPercent;
+        }
+
+        /**
+         * 校验报表阈值。
+         *
+         * <p>停滞阈值必须为正；容量阈值必须满足
+         * 0 < warning < critical <= 100。阈值错误会让值班误判风险等级，
+         * 因此在启用管理后台时直接启动失败。</p>
+         */
+        public void validate() {
+            if (stallWarningAfterMillis <= 0L) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.observation.stall-warning-after-millis "
+                                + "must be positive");
+            }
+            if (capacityWarnPercent <= 0
+                    || capacityCriticalPercent > 100
+                    || capacityWarnPercent >= capacityCriticalPercent) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.observation capacity thresholds must "
+                                + "satisfy 0 < warn < critical <= 100");
+            }
+        }
+
+        private void validateForEnabled() {
+            validate();
         }
     }
 }
