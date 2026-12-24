@@ -33,6 +33,14 @@ public enum AdminPermission {
     /** 提升 epoch 并切换 DB_ONLY。这是最高风险控制面动作。 */
     SLOT_PROMOTE_DB_ONLY,
 
+    /**
+     * 编排槽入口隔离与 DB_ONLY 切换会话。
+     *
+     * <p>该权限覆盖冻结、隔离登记、前沿收集、提升和取消。它与直接提升
+     * 权限分离，便于公司 RBAC 只把完整故障恢复流程授予平台运营。</p>
+     */
+    SLOT_FAILOVER_ORCHESTRATE,
+
     /** 查询 range 授权详情。 */
     RANGE_READ,
 

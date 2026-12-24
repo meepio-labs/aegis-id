@@ -39,6 +39,12 @@
 - allocate 超时后复用同一个 `alloc_id`。
 - 重启后扫描 `REQUESTED / UNCERTAIN` 意图，按原 `alloc_id` 查询或重试。
 - 恢复出的旧批次只做观测和审计，不重新进入本地缓冲，按永久跳号处理。
+- DB_ONLY 模式走独立 DB 直拆路径：
+  - 不再经过 Redis install / allocate，也不会依赖 Redis 观测状态；
+  - 授权、拆段和返回在 DB 权威事务内完成；
+  - 旧 epoch 的 range / alloc 重试直接拒绝；
+  - `recoverAllocation` 在 DB_ONLY 下不访问 Redis，避免故障恢复路径被
+    已回退的 Redis 状态污染。
 
 ### DB 权威
 
@@ -331,6 +337,26 @@
   - 有 MyBatis 基础设施时自动持久化到 `id_admin_approval_record`；
   - 无 DB 会话时退回容量受控的内存实现，只用于本地演示；
   - 可通过 `AdminApprovalStore` SPI 替换为公司统一审批平台。
+- 入口隔离与 DB_ONLY 提升编排：
+  - 会话状态机为 `FROZEN → ISOLATED → FRONTIER_COLLECTED → PROMOTING →
+    PROMOTED`，失败进入 `FAILED`，提升前可进入 `CANCELED`；
+  - `start` 校验 ACTIVE 的 `UNIQUE_TREND` 场景、槽范围和 expectedEpoch，
+    先冻结槽再创建会话；
+  - `isolate` 通过 `SlotEntryIsolationManager` SPI 执行旧入口隔离，
+    并要求独立 verify 通过；未验证时停留在 FROZEN；
+  - `collectFrontier` 只取
+    `max(DB authorizedEnd, isolatedFrontier, operatorSafeEnd)`，
+    不使用平均 QPS 经验偏移，也不允许安全前沿回退；
+  - `promote` 先推进到 PROMOTING 标记审批已消费，再调用 DB 原语提升
+    epoch；底层失败时保留 FAILED 错误证据，不能静默重试；
+  - `PROMOTING / PROMOTED` 不可取消，避免掩盖已消费审批或已提交提升；
+  - 槽 epoch 发生变化后，旧会话拒绝继续执行，必须重新发起故障切换；
+  - 提供 start / isolate / frontier / promote / cancel / get / list HTTP API，
+    promote 仍要求 `PROMOTE_DB_ONLY` 审批单一次性消费；
+  - 会话支持内存实现和 MyBatis 实现，生产使用
+    `id_slot_failover_session` 持久化证据；
+  - `ManualSlotEntryIsolationManager` 仅作为显式开启的人工演示适配器，
+    生产必须接入统一代理、路由开关或公司基础设施控制适配器。
 - 查询接口把底层 null 结果映射为 404。
 - 所有写操作记录 `SUBMITTED → SUCCESS / FAILED` 审计。
 - 宿主提供 MyBatis 会话与事务管理器时，自动使用
@@ -500,18 +526,19 @@ public interface RedisScriptExecutor {
 - 真实容器强杀、滚动发布中断和节点故障演练；
 - 按公司安全基线替换 MySQL 驱动与基础镜像。
 
-### epoch 与 DB_ONLY 完整编排
+### epoch 与 DB_ONLY 编排边界
 
-DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受控提升入口，
-但尚未实现完整控制面编排：
+冻结 → 隔离旧入口 → 收集前沿 → 提升代次的控制面状态机已实现，并已
+持久化到 `id_slot_failover_session`。但以下能力仍未实现：
 
-- 冻结 → 隔离旧入口 → 收集前沿 → 提升代次的向导式流程；
-- 统一代理 / 路由开关层面的旧连接物理隔离；
+- 统一代理 / 路由开关层面的真实旧连接隔离适配器；
+- 旧 owner 在网络层的批量拒绝与下线确认；
 - 从 DB_ONLY 恢复到 NORMAL 的受控流程；
-- 旧 owner 在网络层的批量拒绝与下线确认。
+- 管理后台 UI 的分步向导与会话时间线展示。
 
-注意：`promoteEpochToDbOnly` 只推进 DB 权威状态和路由审计记录。它不能
-证明旧 Redis 主、旧代理连接或旧 JVM 实例已经停止；调用前必须先完成入口隔离。
+注意：`promoteEpochToDbOnly` 只推进 DB 权威状态和路由审计记录。编排层
+必须通过 `SlotEntryIsolationManager` 取得并验证可审计的物理隔离证据，
+不能把请求体声明或人工确认默认当作旧入口已经关闭。
 
 ### 对账与观测
 
@@ -572,7 +599,7 @@ DB 层已提供 `promoteEpochToDbOnly` 原子原语，管理 API 也已暴露受
 
 1. 为 Jedis / Lettuce / Redisson 适配器补充真实 Redis 压测和代理拓扑支持。
 2. 用真实 Redis Cluster / Sentinel 验证 Lua 脚本、hash tag、拓扑重定向和主从切换。
-3. 完成入口隔离编排和从 DB_ONLY 恢复 NORMAL 的受控流程。
+3. 接入真实入口隔离适配器，并完成从 DB_ONLY 恢复 NORMAL 的受控流程。
 4. 实现管理后台 UI 和生产级重复、跳号、停滞、恢复延迟报表。
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。

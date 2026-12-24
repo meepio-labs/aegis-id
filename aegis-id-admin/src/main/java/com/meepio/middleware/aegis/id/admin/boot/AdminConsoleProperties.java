@@ -60,6 +60,9 @@ public class AdminConsoleProperties {
     /** 平台事件中心配置。 */
     private Incident incident = new Incident();
 
+    /** 槽入口隔离与 DB_ONLY 切换编排配置。 */
+    private SlotFailover slotFailover = new SlotFailover();
+
     /** 管理后台安全配置。 */
     private Security security = new Security();
 
@@ -111,6 +114,15 @@ public class AdminConsoleProperties {
         return incident;
     }
 
+    public SlotFailover getSlotFailover() {
+        return slotFailover;
+    }
+
+    public void setSlotFailover(SlotFailover slotFailover) {
+        this.slotFailover = slotFailover == null
+                ? new SlotFailover() : slotFailover;
+    }
+
     public void setIncident(Incident incident) {
         this.incident = incident == null ? new Incident() : incident;
     }
@@ -155,6 +167,7 @@ public class AdminConsoleProperties {
                     "aegis.id.admin.approval-capacity must be positive");
         }
         incident.validateForEnabled();
+        slotFailover.validateForEnabled(enabled);
         security.validateForEnabled(this);
     }
 
@@ -333,6 +346,82 @@ public class AdminConsoleProperties {
             if (enabled && capacity <= 0) {
                 throw new IllegalStateException(
                         "aegis.id.admin.incident.capacity must be positive");
+            }
+        }
+    }
+
+    /**
+     * 槽故障切换编排配置。
+     *
+     * <p>该能力默认关闭，因为旧入口隔离必须接入真实基础设施适配器。
+     * manual-isolation-enabled 只用于内网演练或人工应急，不能在生产
+     * 默认开启；生产应提供自定义 SlotEntryIsolationManager Bean。</p>
+     */
+    public static class SlotFailover {
+
+        /**
+         * 是否启用故障切换编排 API。
+         *
+         * <p>启用后仍要求容器中存在 SlotEntryIsolationManager；
+         * 没有适配器时不会装配控制器。</p>
+         */
+        private boolean enabled = false;
+
+        /** 内存会话容量；生产应使用 MyBatis 存储。 */
+        private int capacity = 500;
+
+        /**
+         * 是否允许人工隔离适配器。
+         *
+         * <p>该适配器不执行物理隔离，只登记操作员证据。生产环境应提供
+         * 真实适配器，该开关只用于演练或已有平台无法自动化的场景。</p>
+         */
+        private boolean manualIsolationEnabled = false;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getCapacity() {
+            return capacity;
+        }
+
+        public void setCapacity(int capacity) {
+            this.capacity = capacity;
+        }
+
+        public boolean isManualIsolationEnabled() {
+            return manualIsolationEnabled;
+        }
+
+        public void setManualIsolationEnabled(
+                boolean manualIsolationEnabled) {
+            this.manualIsolationEnabled = manualIsolationEnabled;
+        }
+
+        /**
+         * 校验配置一致性。
+         *
+         * <p>启用编排时容量必须为正；人工隔离开关不能在编排关闭时单独
+         * 开启，避免产生“已配置但能力不存在”的误判。</p>
+         */
+        private void validateForEnabled(boolean adminEnabled) {
+            if (enabled && capacity <= 0) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.slot-failover.capacity must be positive");
+            }
+            if (!enabled && manualIsolationEnabled) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.slot-failover.manual-isolation-enabled "
+                                + "requires slot-failover.enabled=true");
+            }
+            if (!adminEnabled && (enabled || manualIsolationEnabled)) {
+                // 管理后台整体关闭时允许保留预配置，但相关 Bean 不会创建。
+                // 这里不抛错，便于宿主在环境配置中提前声明未来能力。
             }
         }
     }

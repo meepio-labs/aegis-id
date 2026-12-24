@@ -216,3 +216,36 @@ CREATE INDEX IF NOT EXISTS idx_id_admin_incident_scene_status
 
 CREATE INDEX IF NOT EXISTS idx_id_admin_incident_slot
     ON id_admin_incident_record (scene_id, slot_id, created_at_millis);
+
+CREATE TABLE IF NOT EXISTS id_slot_failover_session (
+    session_id VARCHAR(36) NOT NULL,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id SMALLINT NOT NULL,
+    expected_epoch BIGINT NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    db_authorized_end BIGINT NOT NULL,
+    isolation_evidence VARCHAR(512),
+    isolated_frontier BIGINT,
+    operator_safe_end BIGINT,
+    safe_authorized_end BIGINT NOT NULL,
+    promoted_epoch BIGINT NOT NULL,
+    operator VARCHAR(64) NOT NULL,
+    reason VARCHAR(512) NOT NULL,
+    error_message VARCHAR(1000),
+    created_at_millis BIGINT NOT NULL,
+    updated_at_millis BIGINT NOT NULL,
+    recorded_at TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (session_id),
+    CONSTRAINT ck_id_slot_failover_status CHECK (
+        status IN ('FROZEN', 'ISOLATED', 'FRONTIER_COLLECTED',
+                   'PROMOTING', 'PROMOTED', 'FAILED', 'CANCELED'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_id_slot_failover_created
+    ON id_slot_failover_session (created_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_slot_failover_scene_slot
+    ON id_slot_failover_session (scene_id, slot_id, created_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_slot_failover_scene_status
+    ON id_slot_failover_session (scene_id, status, created_at_millis);

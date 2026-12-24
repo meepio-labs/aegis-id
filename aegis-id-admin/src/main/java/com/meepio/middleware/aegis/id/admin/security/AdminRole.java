@@ -59,6 +59,7 @@ public enum AdminRole {
             AdminPermission.AUDIT_READ,
             AdminPermission.SLOT_FREEZE,
             AdminPermission.SLOT_RESUME,
+            AdminPermission.SLOT_FAILOVER_ORCHESTRATE,
             AdminPermission.APPROVAL_READ,
             AdminPermission.APPROVAL_REQUEST,
             AdminPermission.APPROVAL_DECIDE,

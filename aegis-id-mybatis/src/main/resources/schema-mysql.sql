@@ -215,3 +215,30 @@ CREATE TABLE IF NOT EXISTS id_admin_incident_record (
     CONSTRAINT ck_id_admin_incident_ticket_status CHECK (
         ticket_status IN ('NONE', 'LINKED', 'FAILED'))
 );
+
+CREATE TABLE IF NOT EXISTS id_slot_failover_session (
+    session_id CHAR(36) NOT NULL,
+    scene_id VARCHAR(64) NOT NULL,
+    slot_id TINYINT UNSIGNED NOT NULL,
+    expected_epoch BIGINT UNSIGNED NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    db_authorized_end BIGINT UNSIGNED NOT NULL,
+    isolation_evidence VARCHAR(512) NULL,
+    isolated_frontier BIGINT UNSIGNED NULL,
+    operator_safe_end BIGINT UNSIGNED NULL,
+    safe_authorized_end BIGINT UNSIGNED NOT NULL,
+    promoted_epoch BIGINT UNSIGNED NOT NULL,
+    operator VARCHAR(64) NOT NULL,
+    reason VARCHAR(512) NOT NULL,
+    error_message VARCHAR(1000) NULL,
+    created_at_millis BIGINT UNSIGNED NOT NULL,
+    updated_at_millis BIGINT UNSIGNED NOT NULL,
+    recorded_at DATETIME(3) NOT NULL,
+    PRIMARY KEY (session_id),
+    KEY idx_id_slot_failover_created (created_at_millis),
+    KEY idx_id_slot_failover_scene_slot (scene_id, slot_id, created_at_millis),
+    KEY idx_id_slot_failover_scene_status (scene_id, status, created_at_millis),
+    CONSTRAINT ck_id_slot_failover_status CHECK (
+        status IN ('FROZEN', 'ISOLATED', 'FRONTIER_COLLECTED',
+                   'PROMOTING', 'PROMOTED', 'FAILED', 'CANCELED'))
+);
