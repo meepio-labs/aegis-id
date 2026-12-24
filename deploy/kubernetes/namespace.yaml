@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aegis-id
+  labels:
+    app.kubernetes.io/name: aegis-id
+    app.kubernetes.io/part-of: middleware

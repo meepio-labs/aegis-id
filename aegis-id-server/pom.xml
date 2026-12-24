@@ -11,7 +11,7 @@
 
     <artifactId>aegis-id-server</artifactId>
     <name>Aegis ID Server</name>
-    <description>Minimal REMOTE data-plane service for Aegis ID.</description>
+    <description>Deployable REMOTE data-plane service for Aegis ID.</description>
 
     <dependencies>
         <dependency>
@@ -23,6 +23,62 @@
             <groupId>com.meepio.middleware</groupId>
             <artifactId>aegis-id-registry-api</artifactId>
             <version>${project.version}</version>
+        </dependency>
+        <!--
+            生产镜像需要把 DB 权威实现打进 fat jar。starter 中的依赖是 optional，
+            只负责编译适配；server 是可部署进程，因此这里必须显式引入。
+        -->
+        <dependency>
+            <groupId>com.meepio.middleware</groupId>
+            <artifactId>aegis-id-mybatis</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!--
+            默认选择 Jedis 适配器作为可部署镜像的单机 Redis 客户端。
+            Cluster / Sentinel / 公司统一 Redis SDK 仍可通过自定义
+            RedisScriptExecutor Bean 覆盖，不改变核心 Lua 协议。
+        -->
+        <dependency>
+            <groupId>com.meepio.middleware</groupId>
+            <artifactId>aegis-id-redis-jedis</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!--
+            生产进程需要创建事务管理器。server 不依赖各 Boot 版本的
+            starter-jdbc，而是直接使用 Spring JDBC，保证 Boot 2 / 3 / 4
+            的依赖矩阵一致。
+        -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-jdbc</artifactId>
+        </dependency>
+        <!--
+            连接池固定为 Java 8 兼容的 Hikari 4.x，不跟随各 Boot BOM 的
+            starter 依赖差异。宿主已有 DataSource / 事务管理器时不会被覆盖。
+        -->
+        <dependency>
+            <groupId>com.zaxxer</groupId>
+            <artifactId>HikariCP</artifactId>
+            <version>4.0.3</version>
+        </dependency>
+        <!--
+            mybatis-spring 的 SqlSessionTemplate 是 DB 权威实现入口。
+            宿主应用如果已有 MyBatis 配置，自动装配会优先复用。
+        -->
+        <dependency>
+            <groupId>org.mybatis</groupId>
+            <artifactId>mybatis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.mybatis</groupId>
+            <artifactId>mybatis-spring</artifactId>
+        </dependency>
+        <!-- 默认镜像按 MySQL 部署提供驱动，可按公司规范替换。 -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <version>8.0.33</version>
+            <scope>runtime</scope>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -46,6 +102,12 @@
         <dependency>
             <groupId>junit</groupId>
             <artifactId>junit</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>2.2.224</version>
             <scope>test</scope>
         </dependency>
         <dependency>

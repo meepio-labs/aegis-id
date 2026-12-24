@@ -1,0 +1,50 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aegis-id-config
+  namespace: aegis-id
+  labels:
+    app.kubernetes.io/name: aegis-id
+    app.kubernetes.io/component: data-plane
+data:
+  # 生产必须使用 DB + Redis 分层模式；MEMORY 只允许本地冒烟。
+  AEGIS_ID_BACKEND: "MYBATIS_REDIS"
+  AEGIS_ID_MODE: "UNIQUE_TREND"
+  AEGIS_ID_LAYOUT: "V1_SLOT8_SEQ55"
+  AEGIS_ID_OWNER_APP: "aegis-id-server"
+  AEGIS_ID_CONSUMER: "aegis-id-server"
+  AEGIS_ID_ALLOC_BATCH_SIZE: "1000"
+  AEGIS_ID_INTENT_DIRECTORY: "/var/lib/aegis-id/intents"
+
+  # 默认使用 Jedis 单机适配器。Cluster / Sentinel / 统一 Redis SDK
+  # 应改为提供自定义 RedisScriptExecutor Bean 的镜像。
+  AEGIS_ID_REDIS_CLIENT: "jedis"
+  AEGIS_ID_REDIS_HOST: "redis.middleware.svc.cluster.local"
+  AEGIS_ID_REDIS_PORT: "6379"
+  AEGIS_ID_REDIS_DATABASE: "0"
+  AEGIS_ID_REDIS_CONNECT_TIMEOUT_MILLIS: "2000"
+  AEGIS_ID_REDIS_READ_TIMEOUT_MILLIS: "2000"
+
+  # 数据面必须显式开启；Token 从 Secret 注入。
+  AEGIS_ID_SERVER_ENABLED: "true"
+  SERVER_PORT: "8080"
+
+  # 只读健康探测目标。生产建议指定一个低频真实 scene + slot。
+  AEGIS_ID_HEALTH_SCENE_ID: "order"
+  AEGIS_ID_HEALTH_SLOT_ID: "3"
+
+  # DataSource 非敏感配置；账号密码从 Secret 注入。
+  SPRING_DATASOURCE_ENABLED: "true"
+  SPRING_DATASOURCE_URL: "jdbc:mysql://mysql.middleware.svc.cluster.local:3306/aegis_id?useUnicode=true&characterEncoding=utf8&useSSL=true&serverTimezone=Asia/Shanghai"
+  SPRING_DATASOURCE_MAXIMUM_POOL_SIZE: "10"
+  SPRING_DATASOURCE_MINIMUM_IDLE: "2"
+  SPRING_DATASOURCE_CONNECTION_TIMEOUT_MILLIS: "3000"
+  SPRING_DATASOURCE_VALIDATION_TIMEOUT_MILLIS: "2000"
+  SPRING_DATASOURCE_MAX_LIFETIME_MILLIS: "900000"
+
+  # 注册中心默认关闭。接入自研注册中心后打开，并提供自定义
+  # ServiceRegistryClient Bean。
+  AEGIS_ID_SERVER_REGISTRY_ENABLED: "false"
+  AEGIS_ID_SERVICE_NAME: "aegis-id-server"
+  AEGIS_ID_REGISTRY_PROTOCOL: "HTTP"
+  AEGIS_ID_REGISTRY_VERSION: "1.0.0"

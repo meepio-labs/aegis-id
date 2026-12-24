@@ -4,6 +4,23 @@
 
 ## 已实现
 
+### 生产运行基础
+
+- 数据面提供默认 Java 8 Docker 镜像；Boot 3 / Boot 4 可通过 build arg
+  切换到 Java 17 构建镜像。
+- `aegis-id-server` 可作为独立进程装配 JDBC、MyBatis、Jedis 与 Actuator。
+- 宿主已有 `SqlSessionFactory` / `SqlSessionTemplate` 时优先复用，不覆盖
+  业务方 MyBatis 配置。
+- 提供 K8s Namespace、ServiceAccount、ConfigMap、Deployment、Service、
+  PodDisruptionBudget 与 Kustomize 清单。
+- startup / liveness 只反映进程生命周期，避免 DB / Redis 抖动引发重启风暴。
+- readiness 叠加 `aegisId` 只读探测，依赖异常时摘流量而不是杀进程。
+- Spring graceful shutdown、`preStop` 摘流窗口和
+  `terminationGracePeriodSeconds` 已固化。
+- 生产配置通过 ConfigMap / Secret 外部化，镜像不包含真实密钥。
+- 部署前检查、故障动作和已知边界见
+  `docs/08-production-deployment.md`。
+
 ### 核心协议
 
 - `V1_SLOT8_SEQ55` ID 布局：
@@ -399,7 +416,7 @@
 | spring-boot-starter | 9 个自动装配测试通过（含 DB 对账存储、自定义存储覆盖和全量对账监听器组合） |
 | drill | 6 个协议故障演练通过 |
 | registry-api | 8 个测试通过 |
-| server | 8 个测试通过 |
+| server | 17 个测试通过（含 REMOTE 数据面、注册生命周期、数据源装配、MyBatis 装配和 K8s 探针） |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
 | admin | 101 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结和事件中心） |
@@ -465,6 +482,17 @@ public interface RedisScriptExecutor {
 - keys 顺序不得调整；
 - 64 位边界不得转换为 double；
 - 控制面仍以 DB 为权威，Redis 仍是可回退执行态。
+
+### 生产部署的边界
+
+容器与 K8s 基础能力已提供，但以下生产化增强仍未实现：
+
+- Redis Cluster / Sentinel 的镜像内默认适配与部署模板；
+- 自研注册中心真实适配器与注册中心断连演练；
+- TLS / mTLS、公司 SSO / RBAC 和统一密钥管理；
+- PVC 或本地持久卷方案的 intent 存储模板；
+- 真实容器强杀、滚动发布中断和节点故障演练；
+- 按公司安全基线替换 MySQL 驱动与基础镜像。
 
 ### epoch 与 DB_ONLY 完整编排
 
