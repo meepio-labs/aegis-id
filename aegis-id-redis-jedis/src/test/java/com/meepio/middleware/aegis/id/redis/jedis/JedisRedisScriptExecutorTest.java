@@ -5,6 +5,7 @@ import com.meepio.middleware.aegis.id.redis.RedisScriptExecutor;
 import org.junit.Test;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
+import redis.clients.jedis.UnifiedJedis;
 
 import java.util.Arrays;
 import java.util.List;
@@ -64,5 +65,23 @@ public class JedisRedisScriptExecutorTest {
         } catch (AegisIdException expected) {
             assertEquals("redis script must not be empty", expected.getMessage());
         }
+    }
+
+    /**
+     * Cluster 场景应直接调用 UnifiedJedis，由客户端按 hash tag 路由。
+     */
+    @Test
+    public void shouldPassScriptToUnifiedJedisForCluster() {
+        UnifiedJedis client = mock(UnifiedJedis.class);
+        List<String> keys = Arrays.asList("{order#3}:state", "{order#3}:alloc");
+        List<String> args = Arrays.asList("order", "3");
+        List<Object> expected = Arrays.asList("OK");
+
+        when(client.eval("script", keys, args)).thenReturn(expected);
+
+        List<?> actual = new JedisRedisScriptExecutor(client)
+                .eval("script", keys, args);
+
+        assertSame(expected, actual);
     }
 }

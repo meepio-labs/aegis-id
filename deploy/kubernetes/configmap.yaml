@@ -16,12 +16,21 @@ data:
   AEGIS_ID_ALLOC_BATCH_SIZE: "1000"
   AEGIS_ID_INTENT_DIRECTORY: "/var/lib/aegis-id/intents"
 
-  # 默认使用 Jedis 单机适配器。Cluster / Sentinel / 统一 Redis SDK
-  # 应改为提供自定义 RedisScriptExecutor Bean 的镜像。
+  # 默认使用 Jedis 单机适配器。Jedis / Lettuce / Redisson 均支持
+  # single / cluster / sentinel；代理和统一 Redis SDK 仍建议提供自定义
+  # RedisScriptExecutor Bean。
   AEGIS_ID_REDIS_CLIENT: "jedis"
+  AEGIS_ID_REDIS_TOPOLOGY: "single"
   AEGIS_ID_REDIS_HOST: "redis.middleware.svc.cluster.local"
   AEGIS_ID_REDIS_PORT: "6379"
+  # Cluster / Sentinel 使用逗号分隔的 host:port 列表：
+  # AEGIS_ID_REDIS_NODES: "redis-cluster-1:6379,redis-cluster-2:6379"
+  # AEGIS_ID_REDIS_NODES: "redis-sentinel-1:26379,redis-sentinel-2:26379"
+  AEGIS_ID_REDIS_NODES: ""
+  # Sentinel master 名称；仅 sentinel 拓扑使用。
+  AEGIS_ID_REDIS_SENTINEL_MASTER: ""
   AEGIS_ID_REDIS_DATABASE: "0"
+  AEGIS_ID_REDIS_CLUSTER_MAX_ATTEMPTS: "5"
   AEGIS_ID_REDIS_CONNECT_TIMEOUT_MILLIS: "2000"
   AEGIS_ID_REDIS_READ_TIMEOUT_MILLIS: "2000"
 

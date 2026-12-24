@@ -43,6 +43,7 @@ docker build \
 ```text
 AEGIS_ID_BACKEND=MYBATIS_REDIS
 AEGIS_ID_REDIS_CLIENT=jedis
+AEGIS_ID_REDIS_TOPOLOGY=single
 AEGIS_ID_SERVER_ENABLED=true
 ```
 
@@ -69,6 +70,38 @@ kubectl -n aegis-id create secret generic aegis-id-secret \
 ```
 
 不要修改 `secret.example.yaml` 后直接部署，也不要把真实密钥提交进 Git。
+
+### Redis 拓扑
+
+默认模板使用 `single` 拓扑：
+
+```text
+AEGIS_ID_REDIS_TOPOLOGY=single
+AEGIS_ID_REDIS_HOST=redis.middleware.svc.cluster.local
+AEGIS_ID_REDIS_PORT=6379
+```
+
+Redis Cluster 使用种子节点列表，`database` 必须为 0：
+
+```text
+AEGIS_ID_REDIS_TOPOLOGY=cluster
+AEGIS_ID_REDIS_NODES=redis-cluster-1.middleware.svc.cluster.local:6379,redis-cluster-2.middleware.svc.cluster.local:6379
+AEGIS_ID_REDIS_DATABASE=0
+AEGIS_ID_REDIS_CLUSTER_MAX_ATTEMPTS=5
+```
+
+Redis Sentinel 使用哨兵节点列表和 master 名称。`AEGIS_ID_REDIS_PASSWORD`
+是数据节点密码；哨兵启用独立 ACL 时才设置 `AEGIS_ID_REDIS_SENTINEL_PASSWORD`：
+
+```text
+AEGIS_ID_REDIS_TOPOLOGY=sentinel
+AEGIS_ID_REDIS_NODES=redis-sentinel-1.middleware.svc.cluster.local:26379,redis-sentinel-2.middleware.svc.cluster.local:26379
+AEGIS_ID_REDIS_SENTINEL_MASTER=aegis-id-master
+```
+
+拓扑切换会创建新的客户端连接，但不改变 DB 授权边界和 Redis 拆段协议。
+怀疑 Redis 状态回退时，仍必须冻结槽并提升 epoch，不能通过重启客户端从旧
+计数器继续补段。
 
 ## 4. 数据库初始化
 
@@ -156,7 +189,8 @@ curl http://127.0.0.1:8080/actuator/health/readiness
 
 ## 10. 已知边界
 
-- 默认 Redis 适配器是单机 Jedis；Cluster / Sentinel 需要自定义执行器；
+- 默认 Redis 适配器是单机 Jedis；Cluster / Sentinel 已支持自动装配，
+  但尚未完成真实主从切换和复制延迟演练；
 - Secret 模板只是示例，不提供密钥管理；
 - `intent` 使用 emptyDir，Pod 重建后文件丢失，未确认区间按跳号处理；
   如需跨 Pod 保留，应替换为独立 PVC 或公司本地存储；

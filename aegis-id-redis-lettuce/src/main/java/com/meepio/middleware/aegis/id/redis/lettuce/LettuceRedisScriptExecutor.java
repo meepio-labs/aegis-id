@@ -3,13 +3,13 @@ package com.meepio.middleware.aegis.id.redis.lettuce;
 import com.meepio.middleware.aegis.id.core.AegisIdException;
 import com.meepio.middleware.aegis.id.redis.RedisScriptExecutor;
 import io.lettuce.core.ScriptOutputType;
-import io.lettuce.core.api.sync.RedisCommands;
+import io.lettuce.core.api.sync.RedisScriptingCommands;
 
 import java.util.List;
 import java.util.Objects;
 
 /**
- * 基于 Lettuce 同步命令的 Redis Lua 执行器。
+ * 基于 Lettuce 同步脚本命令的 Redis Lua 执行器。
  *
  * <p>Lettuce 的单条连接天然支持并发命令排队，本适配器不额外加锁。
  * 若宿主应用使用异步或 Reactive 命令对象，请保持连接隔离，避免共享
@@ -24,11 +24,17 @@ import java.util.Objects;
  * </pre>
  */
 public final class LettuceRedisScriptExecutor implements RedisScriptExecutor {
-    /** Lettuce 同步命令接口，通常来自 StatefulRedisConnection.sync()。 */
-    private final RedisCommands<String, String> commands;
+    /**
+     * Lettuce 同步脚本命令接口。
+     *
+     * <p>单机 / Sentinel 来自 StatefulRedisConnection.sync()；Cluster 来自
+     * StatefulRedisClusterConnection.sync()。使用共同接口可以保持执行器
+     * 不感知拓扑。</p>
+     */
+    private final RedisScriptingCommands<String, String> commands;
 
     public LettuceRedisScriptExecutor(
-            RedisCommands<String, String> commands) {
+            RedisScriptingCommands<String, String> commands) {
         this.commands = Objects.requireNonNull(commands,
                 "lettuce commands must not be null");
     }

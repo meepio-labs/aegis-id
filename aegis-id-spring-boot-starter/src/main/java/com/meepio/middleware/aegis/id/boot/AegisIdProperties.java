@@ -191,6 +191,21 @@ public class AegisIdProperties {
      */
     public static class Redis {
         /**
+         * Redis 拓扑类型。
+         *
+         * <p>使用枚举可以在配置绑定阶段暴露拼写错误。SINGLE 兼容历史
+         * host / port 配置；CLUSTER 与 SENTINEL 使用 nodes 列表。</p>
+         */
+        public enum RedisTopology {
+            /** 单机 Redis，使用 host + port 建连。 */
+            SINGLE,
+            /** Redis Cluster，使用 nodes 种子节点，database 必须为 0。 */
+            CLUSTER,
+            /** Redis Sentinel，nodes 表示哨兵地址并显式指定 master。 */
+            SENTINEL
+        }
+
+        /**
          * Redis 客户端类型。
          *
          * <p>可选值 socket / jedis / lettuce / redisson。默认 socket 使用内置
@@ -198,6 +213,14 @@ public class AegisIdProperties {
          * 否则容器会因为缺少 RedisScriptExecutor 而启动失败。</p>
          */
         private String client = "socket";
+
+        /**
+         * Redis 拓扑类型，默认 SINGLE。
+         *
+         * <p>内置 socket 执行器只支持 SINGLE；选择 CLUSTER / SENTINEL 时
+         * 必须引入 Jedis / Lettuce / Redisson 适配器或自定义执行器。</p>
+         */
+        private RedisTopology topology = RedisTopology.SINGLE;
 
         /** Redis 主机名或 IP，默认连接本机单实例。 */
         private String host = "127.0.0.1";
@@ -216,6 +239,40 @@ public class AegisIdProperties {
 
         /** Redis 响应读取超时时间，单位毫秒。 */
         private int readTimeoutMillis = 2000;
+
+        /**
+         * Cluster 节点或 Sentinel 节点列表，格式为 host:port。
+         *
+         * <p>SINGLE 模式不读取该字段。CLUSTER 至少需要一个种子节点，
+         * 客户端会继续发现完整拓扑；SENTINEL 至少需要一个哨兵节点，
+         * master 由 {@link #sentinelMaster} 指定。</p>
+         */
+        private List<String> nodes = new ArrayList<String>();
+
+        /**
+         * Sentinel master 名称。
+         *
+         * <p>这是 Sentinel 侧配置的逻辑名称（例如 mymaster），不是主机名或
+         * IP。SENTINEL 模式必填。</p>
+         */
+        private String sentinelMaster;
+
+        /**
+         * Sentinel 节点密码。
+         *
+         * <p>Redis 数据节点密码仍使用 {@link #password}。部分哨兵进程启用
+         * 独立 ACL，此时才需要配置该字段；为空表示哨兵无密码。</p>
+         */
+        private String sentinelPassword;
+
+        /**
+         * Cluster 命令重试次数，仅 CLUSTER 模式生效。
+         *
+         * <p>该值只控制客户端在拓扑重定向 / 节点切换时的命令重试次数。
+         * alloc_id 的幂等恢复仍必须复用原 ID，不能靠增加重试次数换新 ID
+         * 重新领段。</p>
+         */
+        private int clusterMaxAttempts = 5;
 
         /**
          * 连接池配置。
@@ -238,14 +295,6 @@ public class AegisIdProperties {
                 throw new IllegalArgumentException(
                         "aegis.id.redis.client must be socket/jedis/lettuce/redisson");
             }
-            if (host == null || host.trim().isEmpty()) {
-                throw new IllegalArgumentException(
-                        "aegis.id.redis.host must not be empty");
-            }
-            if (port <= 0 || port > 65535) {
-                throw new IllegalArgumentException(
-                        "aegis.id.redis.port is out of range");
-            }
             if (database < 0) {
                 throw new IllegalArgumentException(
                         "aegis.id.redis.database must not be negative");
@@ -255,6 +304,83 @@ public class AegisIdProperties {
                         "aegis.id.redis timeouts must be positive");
             }
             pool.validate();
+
+            // SINGLE 沿用历史 host / port；CLUSTER / SENTINEL 统一改用 nodes。
+            // 校验放在 starter 的共享配置模型中，确保内置 socket 执行器和
+            // Jedis / Lettuce / Redisson 适配器看到同一套拓扑边界，避免某个
+            // 适配器宽容启动、第一次补段时才失败。
+            if (topology == RedisTopology.SINGLE) {
+                if (host == null || host.trim().isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "aegis.id.redis.host must not be empty");
+                }
+                if (port <= 0 || port > 65535) {
+                    throw new IllegalArgumentException(
+                            "aegis.id.redis.port is out of range");
+                }
+            } else {
+                if ("socket".equals(client)) {
+                    throw new IllegalArgumentException(
+                            "aegis.id.redis.topology cluster/sentinel requires "
+                                    + "jedis/lettuce/redisson");
+                }
+                validateNodes();
+            }
+
+            if (topology == RedisTopology.CLUSTER) {
+                if (database != 0) {
+                    throw new IllegalArgumentException(
+                            "aegis.id.redis.database must be 0 in cluster topology");
+                }
+                if (clusterMaxAttempts <= 0) {
+                    throw new IllegalArgumentException(
+                            "aegis.id.redis.cluster-max-attempts must be positive");
+                }
+            }
+
+            if (topology == RedisTopology.SENTINEL
+                    && (sentinelMaster == null || sentinelMaster.trim().isEmpty())) {
+                throw new IllegalArgumentException(
+                        "aegis.id.redis.sentinel-master must not be empty "
+                                + "in sentinel topology");
+            }
+        }
+
+        /**
+         * 校验 nodes 列表。
+         *
+         * <p>强制 host:port 且端口为 1～65535，避免不同客户端把同一个错误
+         * 配置解释成不同默认值。IPv6 场景建议使用客户端别名或公司统一代理，
+         * 避免 host 中冒号语义产生歧义。</p>
+         */
+        private void validateNodes() {
+            if (nodes == null || nodes.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "aegis.id.redis.nodes must not be empty "
+                                + "in cluster/sentinel topology");
+            }
+            for (String node : nodes) {
+                String text = node == null ? "" : node.trim();
+                int separator = text.lastIndexOf(':');
+                if (separator <= 0 || separator == text.length() - 1) {
+                    throw new IllegalArgumentException(
+                            "aegis.id.redis.nodes must use host:port format");
+                }
+                String nodeHost = text.substring(0, separator).trim();
+                String nodePort = text.substring(separator + 1).trim();
+                int nodePortNumber;
+                try {
+                    nodePortNumber = Integer.parseInt(nodePort);
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException(
+                            "aegis.id.redis.nodes port must be numeric: " + text, e);
+                }
+                if (nodeHost.isEmpty() || nodePortNumber <= 0
+                        || nodePortNumber > 65535) {
+                    throw new IllegalArgumentException(
+                            "aegis.id.redis.nodes entry is invalid: " + text);
+                }
+            }
         }
 
         public String getClient() {
@@ -263,6 +389,14 @@ public class AegisIdProperties {
 
         public void setClient(String client) {
             this.client = client;
+        }
+
+        public RedisTopology getTopology() {
+            return topology;
+        }
+
+        public void setTopology(RedisTopology topology) {
+            this.topology = topology;
         }
 
         public String getHost() {
@@ -311,6 +445,38 @@ public class AegisIdProperties {
 
         public void setReadTimeoutMillis(int readTimeoutMillis) {
             this.readTimeoutMillis = readTimeoutMillis;
+        }
+
+        public List<String> getNodes() {
+            return nodes;
+        }
+
+        public void setNodes(List<String> nodes) {
+            this.nodes = nodes == null ? new ArrayList<String>() : nodes;
+        }
+
+        public String getSentinelMaster() {
+            return sentinelMaster;
+        }
+
+        public void setSentinelMaster(String sentinelMaster) {
+            this.sentinelMaster = sentinelMaster;
+        }
+
+        public String getSentinelPassword() {
+            return sentinelPassword;
+        }
+
+        public void setSentinelPassword(String sentinelPassword) {
+            this.sentinelPassword = sentinelPassword;
+        }
+
+        public int getClusterMaxAttempts() {
+            return clusterMaxAttempts;
+        }
+
+        public void setClusterMaxAttempts(int clusterMaxAttempts) {
+            this.clusterMaxAttempts = clusterMaxAttempts;
         }
 
         public Pool getPool() {
