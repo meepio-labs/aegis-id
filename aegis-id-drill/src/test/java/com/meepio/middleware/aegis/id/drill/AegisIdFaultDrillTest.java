@@ -201,19 +201,20 @@ public class AegisIdFaultDrillTest {
             assertTrue(expected.getMessage().contains("stale epoch"));
         }
 
-        // JVM 已合法拿到的本地存量可以继续消费；耗尽后不能从旧 Redis 重新领。
+        // JVM 已合法拿到的本地存量可以继续消费；耗尽后走 DB_ONLY 直拆路径，
+        // 自动创建新 DB 小批授权，但绝不重新读取或修复旧 Redis 状态。
         assertEquals(1L, IdLayout.V1_SLOT8_SEQ55.decodeSequence(
                 service.nextId(SCENE, SLOT)));
         assertEquals(2L, IdLayout.V1_SLOT8_SEQ55.decodeSequence(
                 service.nextId(SCENE, SLOT)));
         assertEquals(3L, IdLayout.V1_SLOT8_SEQ55.decodeSequence(
                 service.nextId(SCENE, SLOT)));
-        try {
-            service.nextId(SCENE, SLOT);
-            fail("db-only slot without a new range must stop instead of refetching old redis state");
-        } catch (AegisIdException expected) {
-            assertNotNull(expected.getMessage());
-        }
+        long recoveredId = service.nextId(SCENE, SLOT);
+        assertEquals(100L, IdLayout.V1_SLOT8_SEQ55.decodeSequence(recoveredId));
+        assertEquals(104L, authority.getSlotState(SCENE, SLOT)
+                .getAuthorizedEnd());
+        assertEquals(1, allocator.getSuccessfulWriteCount());
+        assertEquals(0L, allocator.getState(SCENE, SLOT).getCursor());
     }
 
     @Test

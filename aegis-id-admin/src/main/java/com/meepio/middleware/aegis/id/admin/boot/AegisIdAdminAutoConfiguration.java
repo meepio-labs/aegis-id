@@ -13,6 +13,13 @@ import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentTicketPublishe
 import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncidentListener;
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.failover.InMemorySlotFailoverStore;
+import com.meepio.middleware.aegis.id.admin.failover.ManualSlotEntryIsolationManager;
+import com.meepio.middleware.aegis.id.admin.failover.MyBatisSlotFailoverStore;
+import com.meepio.middleware.aegis.id.admin.failover.SlotEntryIsolationManager;
+import com.meepio.middleware.aegis.id.admin.failover.SlotFailoverService;
+import com.meepio.middleware.aegis.id.admin.failover.SlotFailoverStore;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdSlotFailoverController;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityManager;
 import com.meepio.middleware.aegis.id.admin.reconcile.CriticalReconciliationFreezeListener;
@@ -260,6 +267,73 @@ public class AegisIdAdminAutoConfiguration {
     }
 
     /**
+     * 默认槽故障切换会话存储。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>故障切换能力显式开启后才装配；</li>
+     *   <li>存在 MyBatis 会话和事务管理器时，使用 DB 持久化；</li>
+     *   <li>否则退回内存实现，仅适合本地演示；</li>
+     *   <li>宿主自定义实现优先。</li>
+     * </ol>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.slot-failover",
+            name = "enabled", havingValue = "true")
+    @ConditionalOnMissingBean(SlotFailoverStore.class)
+    public SlotFailoverStore slotFailoverStore(
+            AdminConsoleProperties properties,
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider,
+            ObjectProvider<PlatformTransactionManager> transactionManagerProvider) {
+        properties.validateForEnabled();
+        SqlSessionTemplate sqlSessionTemplate =
+                sqlSessionTemplateProvider.getIfAvailable();
+        PlatformTransactionManager transactionManager =
+                transactionManagerProvider.getIfAvailable();
+        if (sqlSessionTemplate != null && transactionManager != null) {
+            return new MyBatisSlotFailoverStore(sqlSessionTemplate,
+                    new TransactionTemplate(transactionManager));
+        }
+        return new InMemorySlotFailoverStore(
+                properties.getSlotFailover().getCapacity());
+    }
+
+    /**
+     * 可选人工隔离适配器。
+     *
+     * <p>只有同时显式开启 slot-failover.enabled 和
+     * manual-isolation-enabled 才创建。生产环境应提供真实适配器 Bean；
+     * 该 Bean 会因 @ConditionalOnMissingBean 自动退让。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.slot-failover",
+            name = {"enabled", "manual-isolation-enabled"},
+            havingValue = "true")
+    @ConditionalOnMissingBean(SlotEntryIsolationManager.class)
+    public SlotEntryIsolationManager manualSlotEntryIsolationManager() {
+        return new ManualSlotEntryIsolationManager();
+    }
+
+    /**
+     * 槽故障切换编排服务。
+     *
+     * <p>只有真实或显式启用的人工隔离适配器存在时才装配。没有隔离适配器
+     * 时直接暴露 API 会诱导操作员把请求体当物理隔离证据，因此这里选择
+     * 不装配而不是创建假实现。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.slot-failover",
+            name = "enabled", havingValue = "true")
+    @ConditionalOnBean(SlotEntryIsolationManager.class)
+    @ConditionalOnMissingBean
+    public SlotFailoverService slotFailoverService(
+            AegisIdService service,
+            SlotEntryIsolationManager isolationManager,
+            SlotFailoverStore store) {
+        return new SlotFailoverService(service, isolationManager, store);
+    }
+
+    /**
      * 默认内存对账报告存储。
      *
      * <p>管理后台即使未开启定时对账，也需要保留手动对账结果，供值班
@@ -378,5 +452,33 @@ public class AegisIdAdminAutoConfiguration {
         }
         return new AegisIdIncidentController(incidentService, securityManager,
                 auditRecorder);
+    }
+
+    /**
+     * 槽故障切换编排控制器。
+     *
+     * <p>与事件控制器一样独立装配。它只在故障切换能力开启且存在隔离适配器
+     * 时创建；提升动作仍复用内置审批服务，保证双人复核和一次性消费。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.slot-failover",
+            name = "enabled", havingValue = "true")
+    @ConditionalOnBean({SlotFailoverService.class,
+            SlotEntryIsolationManager.class})
+    @ConditionalOnMissingBean
+    public AegisIdSlotFailoverController aegisIdSlotFailoverController(
+            SlotFailoverService failoverService,
+            ObjectProvider<AdminSecurityManager> securityManagerProvider,
+            AdminApprovalService approvalService,
+            AdminAuditRecorder auditRecorder) {
+        AdminSecurityManager securityManager =
+                securityManagerProvider.getIfAvailable();
+        if (securityManager == null) {
+            throw new BeanCreationException(
+                    "aegis-id slot failover API requires an "
+                            + "AdminSecurityManager bean");
+        }
+        return new AegisIdSlotFailoverController(failoverService,
+                securityManager, approvalService, auditRecorder);
     }
 }

@@ -239,8 +239,12 @@ public final class LayeredAegisIdService implements AegisIdService {
     /**
      * 恢复一次已经持久化但未确认结果的 alloc_id 申请。
      *
-     * <p>进程重启后调用。先查询 Redis 是否已经记录该 alloc_id；
+     * <p>进程重启后调用。NORMAL 模式先查询 Redis 是否已经记录该 alloc_id，
      * 未命中则携带完整身份重试原请求，禁止生成新的 alloc_id。</p>
+     *
+     * <p>DB_ONLY 模式完全不访问 Redis，只按本地意图中的 rangeId 恢复 DB 授权。
+     * 若意图属于旧 epoch，则直接拒绝：旧代次授权可能已经被提升流程废弃，
+     * 恢复它只会把已跳过的尾部重新解释为可发号区间。</p>
      */
     public Segment recoverAllocation(String sceneId, int slotId, String allocId) {
         // 第 1 步：恢复必须以“请求前已落盘”的意图为依据。
@@ -253,6 +257,22 @@ public final class LayeredAegisIdService implements AegisIdService {
                 || !intent.getSceneId().equals(sceneId)
                 || intent.getSlotId() != slotId) {
             throw new AegisIdException("allocation intent does not match slot: " + allocId);
+        }
+
+        SlotState currentSlot = authority.getSlotState(sceneId, slotId);
+        if (currentSlot.getRuntimeState() == SlotRuntimeState.DB_ONLY) {
+            return recoverDbOnlyAllocation(intent, currentSlot);
+        }
+        if (currentSlot.getRuntimeState() != SlotRuntimeState.NORMAL) {
+            throw new AegisIdException("slot is not recoverable: "
+                    + currentSlot.getRuntimeState());
+        }
+        if (intent.getEpoch() != currentSlot.getEpoch()) {
+            // DB_ONLY 之外的旧代次同样不能重放。这里提前失败，避免把旧意图
+            // 安装到新路由，或让旧实例在 epoch 提升后继续扩大边界。
+            throw new AegisIdException("allocation intent epoch is stale: allocId="
+                    + allocId + ", intentEpoch=" + intent.getEpoch()
+                    + ", currentEpoch=" + currentSlot.getEpoch());
         }
 
         // 第 3 步：如果 DB 显示授权尚未安装 Redis，先按原授权补一次安装。
@@ -312,6 +332,12 @@ public final class LayeredAegisIdService implements AegisIdService {
     public AllocObservation allocate(String sceneId, int slotId, String allocId,
                                       int size, String consumer) {
         SlotState slot = authority.getSlotState(sceneId, slotId);
+        if (slot.getRuntimeState() == SlotRuntimeState.DB_ONLY) {
+            return allocateDbOnlyExplicit(sceneId, slotId, allocId, size, consumer, slot);
+        }
+        if (slot.getRuntimeState() != SlotRuntimeState.NORMAL) {
+            throw new AegisIdException("slot is not allocatable: " + slot.getRuntimeState());
+        }
         RangeGrant grant = activeGrant(sceneId, slotId, slot.getEpoch());
         if (grant.getStatus() == RangeGrantStatus.GRANTED) {
             installRange(sceneId, slotId, grant.getRangeId(), slot.getRouteVersion(),
@@ -448,6 +474,14 @@ public final class LayeredAegisIdService implements AegisIdService {
 
         // 第 2 步：读取当前权威槽状态，锁定本次申请使用的 epoch 和 route。
         SlotState slot = authority.getSlotState(sceneId, slotId);
+        if (slot.getRuntimeState() == SlotRuntimeState.DB_ONLY) {
+            // DB_ONLY 是受控降级路径：禁止安装 Redis，也禁止把小批交给
+            // Redis cursor 拆段。这里直接向 DB 申请一个独立小授权。
+            return allocateDbOnlyLocalSegment(sceneId, slotId, buffer, slot);
+        }
+        if (slot.getRuntimeState() != SlotRuntimeState.NORMAL) {
+            throw new AegisIdException("slot is not allocatable: " + slot.getRuntimeState());
+        }
         RangeGrant grant = activeGrant(sceneId, slotId, slot.getEpoch());
         // 第 3 步：授权尚未安装 Redis 时先安装。Redis 只能使用 DB 授权红线。
         if (grant.getStatus() == RangeGrantStatus.GRANTED) {
@@ -487,6 +521,14 @@ public final class LayeredAegisIdService implements AegisIdService {
 
     private Segment retryPendingAllocation(LocalBuffer buffer) {
         AllocationIntent intent = buffer.pendingIntent;
+        SlotState slot = authority.getSlotState(intent.getSceneId(), intent.getSlotId());
+        if (slot.getRuntimeState() == SlotRuntimeState.DB_ONLY) {
+            // Redis 异常导致 pending 后，控制面把槽切到 DB_ONLY：
+            // 原 allocId 仍要恢复，但必须走 DB 意图，不能重试 Redis。
+            Segment segment = recoverDbOnlyAllocation(intent, slot);
+            buffer.pendingIntent = null;
+            return segment;
+        }
         Segment segment;
         try {
             // Redis 脚本本身支持 alloc_id 幂等：已存在则返回原区间，
@@ -512,6 +554,154 @@ public final class LayeredAegisIdService implements AegisIdService {
 
     private static String requestFingerprint(String allocId, String consumer) {
         return allocId + ":" + consumer;
+    }
+
+    /**
+     * DB_ONLY 显式领取路径（外部调用方指定 allocId）。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>查询本地 allocId 意图，已存在则只允许同身份恢复；</li>
+     *   <li>不存在时生成与 allocId 绑定的 rangeId；</li>
+     *   <li>先落盘 REQUESTED，再调用 DB authorize；</li>
+     *   <li>授权成功后推进 range 为 CONSUMING 并写入 alloc 观测；</li>
+     *   <li>任何异常把 allocId 标记 UNCERTAIN，禁止换 ID 重试。</li>
+     * </ol>
+     *
+     * <p>DB_ONLY 的每个小批在 DB 中都有独立 range 授权，因此它适合短时兜底，
+     * 不适合长期高吞吐；长期高吞吐必须恢复 NORMAL 或切换其他受控链路。</p>
+     */
+    private AllocObservation allocateDbOnlyExplicit(String sceneId, int slotId,
+                                                     String allocId, int size,
+                                                     String consumer, SlotState slot) {
+        AllocationIntent existing = intentStore.load(allocId);
+        if (existing != null) {
+            if (!existing.getSceneId().equals(sceneId)
+                    || existing.getSlotId() != slotId
+                    || existing.getSize() != size
+                    || !existing.getConsumer().equals(consumer)) {
+                throw new AegisIdException("allocation intent conflict: " + allocId);
+            }
+            Segment segment = recoverDbOnlyAllocation(existing, slot);
+            return authority.getAllocObservation(allocId);
+        }
+
+        String rangeId = dbOnlyRangeId(allocId);
+        AllocationIntent intent = new AllocationIntent(allocId, sceneId, slotId,
+                slot.getEpoch(), rangeId, size, consumer,
+                AllocationIntentStatus.REQUESTED);
+        intentStore.save(intent);
+        try {
+            RangeGrant grant = authorize(sceneId, slotId, rangeId, size,
+                    slot.getOwner(), requestFingerprint(allocId, consumer));
+            authority.markRangeConsuming(grant.getRangeId());
+            AllocObservation observation = new AllocObservation(allocId, sceneId,
+                    slotId, grant.getEpoch(), grant.getRangeId(), grant.getStart(),
+                    grant.getEnd(), consumer, requestFingerprint(allocId, consumer),
+                    AllocStatus.OBSERVED);
+            authority.recordAllocation(observation);
+            intentStore.save(intent.withStatus(AllocationIntentStatus.ALLOCATED));
+            return observation;
+        } catch (RuntimeException e) {
+            intentStore.save(intent.withStatus(AllocationIntentStatus.UNCERTAIN));
+            throw e;
+        }
+    }
+
+    /**
+     * DB_ONLY 本地补段路径（nextId 内部触发）。
+     *
+     * <p>与显式路径的唯一差异是 allocId/rangeId 由 JVM 生成。这里同样必须
+     * 在调用 DB 前先保存 REQUESTED；进程崩溃后可用原 allocId 恢复该 DB 授权，
+     * 未确认时不能生成新的 allocId 继续补段。</p>
+     */
+    private Segment allocateDbOnlyLocalSegment(String sceneId, int slotId,
+                                                LocalBuffer buffer, SlotState slot) {
+        String allocId = UUID.randomUUID().toString();
+        String rangeId = dbOnlyRangeId(allocId);
+        AllocationIntent intent = new AllocationIntent(allocId, sceneId, slotId,
+                slot.getEpoch(), rangeId, allocBatchSize, consumer,
+                AllocationIntentStatus.REQUESTED);
+        buffer.pendingIntent = intent;
+        intentStore.save(intent);
+        try {
+            RangeGrant grant = authorize(sceneId, slotId, rangeId, allocBatchSize,
+                    slot.getOwner(), requestFingerprint(allocId, consumer));
+            authority.markRangeConsuming(grant.getRangeId());
+            AllocObservation observation = new AllocObservation(allocId, sceneId,
+                    slotId, grant.getEpoch(), grant.getRangeId(), grant.getStart(),
+                    grant.getEnd(), consumer, requestFingerprint(allocId, consumer),
+                    AllocStatus.OBSERVED);
+            authority.recordAllocation(observation);
+            intentStore.save(intent.withStatus(AllocationIntentStatus.ALLOCATED));
+            buffer.pendingIntent = null;
+            return new Segment(sceneId, slotId, grant.getEpoch(), grant.getRangeId(),
+                    allocId, grant.getStart(), grant.getEnd());
+        } catch (RuntimeException e) {
+            // authorize 或后置状态更新失败时，DB 可能已经提交。这里必须保留
+            // pendingIntent，后续只能用同一 allocId 查询恢复。
+            buffer.pendingIntent = intent.withStatus(AllocationIntentStatus.UNCERTAIN);
+            intentStore.save(buffer.pendingIntent);
+            throw e;
+        }
+    }
+
+    /**
+     * 恢复 DB_ONLY 的未确认小批授权。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>校验意图 epoch 与当前槽 epoch 完全一致；</li>
+     *   <li>按原 rangeId 读取 DB 授权，并校验 scene/slot/epoch；</li>
+     *   <li>GRANTED 表示授权已提交但状态未推进，可推进到 CONSUMING；</li>
+     *   <li>CONSUMING 表示授权已在消费，可补写 alloc 观测；</li>
+     *   <li>其他状态一律拒绝，进入人工恢复，不猜测是否可重放。</li>
+     * </ol>
+     */
+    private Segment recoverDbOnlyAllocation(AllocationIntent intent, SlotState slot) {
+        if (intent.getEpoch() != slot.getEpoch()) {
+            // 旧代次意图只做审计，不允许在新代次中恢复。否则提升时废弃的
+            // 尾部可能被重新发放，破坏“不确定区间永久跳号”的承诺。
+            throw new AegisIdException("db-only allocation epoch is stale: allocId="
+                    + intent.getAllocId() + ", intentEpoch=" + intent.getEpoch()
+                    + ", currentEpoch=" + slot.getEpoch());
+        }
+        try {
+            RangeGrant grant = authority.getRangeGrant(intent.getRangeId());
+            if (!grant.getSceneId().equals(intent.getSceneId())
+                    || grant.getSlotId() != intent.getSlotId()
+                    || grant.getEpoch() != intent.getEpoch()) {
+                throw new AegisIdException("db-only range does not match intent: "
+                        + intent.getRangeId());
+            }
+            if (grant.getStatus() != RangeGrantStatus.GRANTED
+                    && grant.getStatus() != RangeGrantStatus.CONSUMING) {
+                throw new AegisIdException("db-only range is not recoverable: "
+                        + intent.getRangeId() + ", status=" + grant.getStatus());
+            }
+            if (grant.getStatus() == RangeGrantStatus.GRANTED) {
+                grant = authority.markRangeConsuming(grant.getRangeId());
+            }
+            if (authority.getAllocObservation(intent.getAllocId()) == null) {
+                authority.recordAllocation(new AllocObservation(intent.getAllocId(),
+                        intent.getSceneId(), intent.getSlotId(), grant.getEpoch(),
+                        grant.getRangeId(), grant.getStart(), grant.getEnd(),
+                        intent.getConsumer(), requestFingerprint(intent.getAllocId(),
+                        intent.getConsumer()), AllocStatus.OBSERVED));
+            }
+            intentStore.save(intent.withStatus(AllocationIntentStatus.ALLOCATED));
+            return new Segment(intent.getSceneId(), intent.getSlotId(), grant.getEpoch(),
+                    grant.getRangeId(), intent.getAllocId(), grant.getStart(),
+                    grant.getEnd());
+        } catch (RuntimeException e) {
+            intentStore.save(intent.withStatus(AllocationIntentStatus.UNCERTAIN));
+            throw e;
+        }
+    }
+
+    /** DB_ONLY 小批使用独立 range 授权，rangeId 由 allocId 派生，便于人工追踪。 */
+    private static String dbOnlyRangeId(String allocId) {
+        return "DBONLY-" + allocId;
     }
 
     private void prefetchIfNecessary(LocalBuffer buffer, String sceneId, int slotId) {
