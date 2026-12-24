@@ -330,3 +330,35 @@ CREATE TABLE IF NOT EXISTS id_business_reconciliation_issue (
     CONSTRAINT ck_id_business_severity CHECK (
         severity IN ('INFO', 'WARN', 'CRITICAL'))
 );
+
+-- 报表异步导出任务。
+-- content 只在任务成功后写入，列表 SQL 会显式排除该大字段，避免管理
+-- 后台刷新任务列表时把 CSV 全量拉入内存。
+CREATE TABLE IF NOT EXISTS id_report_export_task (
+    task_id VARCHAR(36) NOT NULL,
+    type VARCHAR(32) NOT NULL,
+    scene_id VARCHAR(64),
+    target_report_id VARCHAR(36),
+    history_limit INT NOT NULL,
+    requester_id VARCHAR(64) NOT NULL,
+    requester_source VARCHAR(64) NOT NULL,
+    reason VARCHAR(512) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    row_count INT NOT NULL,
+    error_message VARCHAR(1000),
+    created_at_millis BIGINT NOT NULL,
+    updated_at_millis BIGINT NOT NULL,
+    recorded_at TIMESTAMP(3) NOT NULL,
+    content CLOB,
+    PRIMARY KEY (task_id),
+    CONSTRAINT ck_id_report_export_type CHECK (
+        type IN ('OBSERVATION', 'BUSINESS_SUMMARY', 'BUSINESS_DETAIL')),
+    CONSTRAINT ck_id_report_export_status CHECK (
+        status IN ('PENDING', 'RUNNING', 'SUCCESS', 'FAILED'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_id_report_export_created
+    ON id_report_export_task (created_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_report_export_status_created
+    ON id_report_export_task (status, created_at_millis);

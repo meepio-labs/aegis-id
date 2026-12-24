@@ -15,6 +15,11 @@ import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncid
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReportService;
+import com.meepio.middleware.aegis.id.admin.reportexport.InMemoryReportExportStore;
+import com.meepio.middleware.aegis.id.admin.reportexport.MyBatisReportExportStore;
+import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportRetentionJob;
+import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportService;
+import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportStore;
 import com.meepio.middleware.aegis.id.admin.failover.InMemorySlotFailoverStore;
 import com.meepio.middleware.aegis.id.admin.failover.ManualSlotEntryIsolationManager;
 import com.meepio.middleware.aegis.id.admin.failover.MyBatisSlotFailoverStore;
@@ -36,6 +41,7 @@ import com.meepio.middleware.aegis.id.admin.reconcile.CriticalReconciliationFree
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdIncidentController;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdObservationController;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdReportExportController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -60,6 +66,9 @@ import org.springframework.context.annotation.Configuration;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Aegis ID 管理后台自动装配。
@@ -676,5 +685,115 @@ public class AegisIdAdminAutoConfiguration {
         }
         return new AegisIdObservationController(reportService,
                 securityManager);
+    }
+
+    /**
+     * 默认报表导出任务存储。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>宿主自定义实现优先；</li>
+     *   <li>存在 MyBatis 会话时持久化到 {@code id_report_export_task}；</li>
+     *   <li>否则退回内存实现，仅适合本地演示，容量满时显式拒绝。</li>
+     * </ol>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.report-export",
+            name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean(ReportExportStore.class)
+    public ReportExportStore reportExportStore(
+            AdminConsoleProperties properties,
+            ObjectProvider<SqlSessionTemplate> sqlSessionTemplateProvider) {
+        properties.validateForEnabled();
+        SqlSessionTemplate sqlSessionTemplate =
+                sqlSessionTemplateProvider.getIfAvailable();
+        if (sqlSessionTemplate != null) {
+            return new MyBatisReportExportStore(sqlSessionTemplate);
+        }
+        return new InMemoryReportExportStore(
+                properties.getReportExport().getCapacity());
+    }
+
+    /**
+     * 报表导出单线程执行器。
+     *
+     * <p>导出可能读取上千条历史记录并把 CSV 写入 DB。单线程是有意设计：
+     * 避免多个管理请求并发导出时放大 DB 压力；任务排队时间可通过列表页
+     * 的 PENDING 状态观察。</p>
+     */
+    @Bean(destroyMethod = "shutdown")
+    @ConditionalOnProperty(prefix = "aegis.id.admin.report-export",
+            name = "enabled", havingValue = "true", matchIfMissing = true)
+    public ExecutorService reportExportExecutor() {
+        return Executors.newSingleThreadExecutor(
+                new java.util.concurrent.ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable runnable) {
+                        Thread thread = new Thread(runnable,
+                                "aegis-report-export-worker");
+                        thread.setDaemon(true);
+                        return thread;
+                    }
+                });
+    }
+
+    /**
+     * 报表导出任务服务。
+     *
+     * <p>观测报表服务和业务报告存储都是可选依赖。缺失时不阻止管理后台
+     * 启动，但对应类型任务会以 FAILED 终态结束，并保留明确错误原因。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.report-export",
+            name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean
+    public ReportExportService reportExportService(
+            ReportExportStore exportStore,
+            ExecutorService exportExecutor,
+            ObjectProvider<ObservationReportService> observationServiceProvider,
+            ObjectProvider<BusinessIdSampleReportStore>
+                    businessReportStoreProvider) {
+        return new ReportExportService(exportStore,
+                observationServiceProvider.getIfAvailable(),
+                businessReportStoreProvider.getIfAvailable(), exportExecutor);
+    }
+
+    /**
+     * 报表导出留存清理任务。
+     *
+     * <p>只有导出能力开启时才启动。清理按 fixed delay 调度，一次失败不会
+     * 停止后续调度；应用关闭时由 Spring 调用 stop 取消线程。</p>
+     */
+    @Bean(destroyMethod = "stop")
+    @ConditionalOnProperty(prefix = "aegis.id.admin.report-export",
+            name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean
+    public ReportExportRetentionJob reportExportRetentionJob(
+            AdminConsoleProperties properties, ReportExportStore exportStore) {
+        properties.validateForEnabled();
+        ReportExportRetentionJob job = new ReportExportRetentionJob(
+                exportStore,
+                properties.getReportExport().getRetentionMillis(),
+                properties.getReportExport().getCleanupIntervalMillis());
+        job.start();
+        return job;
+    }
+
+    /**
+     * 报表导出控制器。
+     *
+     * <p>API 与主管理控制器分离，避免主控制器继续膨胀。提交和下载使用
+     * 独立权限点，审计只记录任务受理结果，不把 CSV 内容写入审计表。</p>
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "aegis.id.admin.report-export",
+            name = "enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnMissingBean
+    public AegisIdReportExportController aegisIdReportExportController(
+            ReportExportService exportService,
+            AdminSecurityManager securityManager,
+            AdminAuditRecorder auditRecorder) {
+        return new AegisIdReportExportController(exportService,
+                securityManager, auditRecorder);
     }
 }

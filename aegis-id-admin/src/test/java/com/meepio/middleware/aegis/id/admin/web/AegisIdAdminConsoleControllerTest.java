@@ -27,7 +27,8 @@ public class AegisIdAdminConsoleControllerTest {
         mockMvc.perform(get("/console"))
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
-                .andExpect(content().string(containsString("Aegis ID Admin Console")));
+                .andExpect(content().string(containsString("Aegis ID Admin Console")))
+                .andExpect(content().string(containsString("view-report-export")));
     }
 
     /**

@@ -46,7 +46,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-server` | 可独立部署的 REMOTE HTTP 数据面服务，内置 JDBC / MyBatis / Jedis 装配与 K8s 探针端点，并支持注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
-| `aegis-id-admin` | 管理控制面 HTTP API 与内置单页 Web UI：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升 / 受控切换 / 受控恢复、只读对账、业务 ID 抽样对账与历史报告检索、CRITICAL 定时对账自动冻结、P0 事件中心、内置审批流、持久化操作审计和审计导出 |
+| `aegis-id-admin` | 管理控制面 HTTP API 与内置单页 Web UI：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升 / 受控切换 / 受控恢复、只读对账、业务 ID 抽样对账与历史报告检索、CRITICAL 定时对账自动冻结、P0 事件中心、内置审批流、持久化操作审计、审计导出和生产 / 业务报表异步导出 |
 | `aegis-id-example` | 内存模式示例应用 |
 
 ## 兼容性
@@ -458,6 +458,48 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 对账报告、故障切换会话和恢复会话存储都是可选证据源。任一存储未装配时，
 报表会在响应顶部标记对应 `historyAvailable=false`，不会静默假设没有事件。
 
+### 报表异步导出
+
+生产报表和业务对账报告支持异步 CSV 导出，避免在同步 HTTP 请求里生成大报告。
+提交任务必须填写 `reason`，请求人由服务端认证主体写入，不能从请求体伪造。
+
+导出类型：
+
+- `OBSERVATION`：导出生产观测报表，支持 `sceneId` 与 `historyLimit`；
+- `BUSINESS_SUMMARY`：导出业务抽样对账报告摘要列表，支持 `sceneId` 与
+  `historyLimit`；
+- `BUSINESS_DETAIL`：导出单个业务报告的差异明细，必须携带 `targetReportId`。
+
+`historyLimit` 默认 100，范围 1～1000。任务状态机为：
+
+```text
+PENDING → RUNNING → SUCCESS
+PENDING / RUNNING → FAILED
+```
+
+提交接口的 `SUCCESS` 只表示任务已受理并持久化，CSV 是否生成必须继续查询任务
+状态。执行线程使用单线程顺序处理，避免多个导出任务同时扫描历史存储；任务
+失败会保留 `errorMessage`，不会返回半成品 CSV。
+
+API：
+
+```text
+POST /api/report-exports
+GET  /api/report-exports
+GET  /api/report-exports/{taskId}
+GET  /api/report-exports/{taskId}/content
+```
+
+权限为 `REPORT_EXPORT_SUBMIT` / `REPORT_EXPORT_READ`。默认 `OPERATOR` 和
+`AUDITOR` 可提交并查询导出，`VIEWER` 和 `ONCALL` 不能导出；`ADMIN` 自动具备
+全部权限。只有 `SUCCESS` 任务能下载内容，下载响应为 UTF-8 CSV。
+
+导出任务是审计证据，不是长期报表仓库。默认终态任务保留 90 天，可通过
+`aegis.id.admin.report-export.retention-millis` 调整；留存清理只删除超过保留
+期的 `SUCCESS / FAILED` 任务，不清理 `PENDING / RUNNING`。有 MyBatis 基础设施
+时任务写入 `id_report_export_task`，无 DB 会话时退回容量受控的内存实现，容量
+满时拒绝新任务而不是淘汰历史证据。
+
 当前提供的能力：
 
 | 类型 | API |
@@ -468,6 +510,7 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 | 槽操作 | 冻结、恢复、提升 DB_ONLY |
 | 对账 | 单槽只读对账、业务 ID 抽样对账、最近执行记录列表、单条执行记录详情、业务抽样报告历史列表与详情 |
 | 审计 | 审计列表、单条审计详情、CSV 导出 |
+| 报表导出 | 生产观测报表、业务报告摘要 / 明细异步导出与留存查询 |
 | 审批 | 审批提交、通过、拒绝、撤销、单条查询、列表查询 |
 | 事件 | 事件列表、事件详情、值班接手、事件关闭 |
 
@@ -481,6 +524,7 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 - 审批创建、通过、拒绝和撤销；
 - DB_ONLY 受控切换和受控恢复会话；
 - 重复 / 跳号 / 停滞 / 恢复延迟 / 容量生产报表；
+- 生产观测报表与业务报告的异步导出任务查询、CSV 下载；
 - 审计列表与 CSV 导出；
 - 原生 API 调试入口。
 
@@ -650,8 +694,8 @@ POST /api/incidents/{eventId}/close
 `id_reconciliation_execution` / `id_reconciliation_issue` 两张表，服务重启后
 仍可查询；审批记录同样在 `MYBATIS_REDIS` 后端自动写入
 `id_admin_approval_record`。本模块已提供 SSO / RBAC 和审批存储 SPI，
-但公司 SSO 适配、公司统一审批平台适配、异步导出任务和管理后台 UI
-仍需宿主或平台侧实现。
+但公司 SSO 适配、公司统一审批平台适配、异步审计导出任务和管理后台 UI
+仍需宿主或平台侧实现；生产 / 业务报表的异步导出任务已内置。
 
 DDL：
 
@@ -877,7 +921,7 @@ mvn -o test
 - server：17 个 REMOTE 数据面 / 注册生命周期 / 数据源装配 / MyBatis 装配 / K8s 探针测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
-- admin：156 个管理控制面测试（含业务抽样对账、业务报告持久化与历史查询、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心和生产观测报表）
+- admin：177 个管理控制面测试（含业务抽样对账、业务报告持久化与历史查询、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、生产观测报表、报表异步导出与留存清理）
 - drill：6 个协议故障演练测试
 - example：编译通过
 
@@ -899,7 +943,7 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 适配器的代理和公司统一 Redis SDK 接入（单机、Cluster、Sentinel 自动装配已提供，真实 Cluster / Sentinel 故障演练未完成）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- Runbook 时间线页面、业务补偿工单编排和长周期报表留存（业务抽样报告持久化与历史检索、生产观测报表 API 与 Web UI 已实现）
+- Runbook 时间线页面、业务补偿工单编排和报表趋势分析（业务抽样报告持久化与历史检索、生产观测报表、报表异步导出与 90 天终态留存已实现）
 - 公司 SSO / RBAC 具体适配、公司统一审批平台适配和异步审计导出任务
 - 完整故障注入演练
 - gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练

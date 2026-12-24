@@ -23,6 +23,10 @@ import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncid
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReportService;
+import com.meepio.middleware.aegis.id.admin.reportexport.InMemoryReportExportStore;
+import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportRetentionJob;
+import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportService;
+import com.meepio.middleware.aegis.id.admin.reportexport.ReportExportStore;
 import com.meepio.middleware.aegis.id.admin.failover.ManualSlotEntryIsolationManager;
 import com.meepio.middleware.aegis.id.admin.failover.SlotEntryIsolationManager;
 import com.meepio.middleware.aegis.id.admin.recovery.InMemorySlotRecoveryStore;
@@ -33,6 +37,7 @@ import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryService;
 import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryStore;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdSlotRecoveryController;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdObservationController;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdReportExportController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -237,6 +242,31 @@ public class AegisIdAdminAutoConfigurationTest {
 
         assertNotNull(context.getBean(ObservationReportService.class));
         assertNotNull(context.getBean(AegisIdObservationController.class));
+    }
+
+    /**
+     * 管理后台开启时，报表异步导出链路必须完整装配。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>创建导出任务存储；</li>
+     *   <li>创建单线程导出执行器和服务；</li>
+     *   <li>启动留存清理任务；</li>
+     *   <li>暴露提交、查询和下载 HTTP API。</li>
+     * </ol>
+     * <p>该测试防止后续重构时只保留服务而漏掉 Controller 或清理任务，
+     * 导致“有导出实现但平台不可用”的断层。</p>
+     */
+    @Test
+    public void shouldCreateReportExportChainWhenAdminEnabled() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        assertTrue(context.getBean(ReportExportStore.class)
+                instanceof InMemoryReportExportStore);
+        assertNotNull(context.getBean(ReportExportService.class));
+        assertNotNull(context.getBean(ReportExportRetentionJob.class));
+        assertNotNull(context.getBean(AegisIdReportExportController.class));
     }
 
     /**

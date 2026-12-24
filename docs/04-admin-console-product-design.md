@@ -687,7 +687,13 @@ aegis:
 
 ### 7.7.3 导出
 
-当前控制面 API 支持按以下维度导出：
+当前有两条导出链路：
+
+1. **审计导出**：同步 CSV 响应，用于规模可控的操作审计筛选；
+2. **生产 / 业务报表导出**：异步任务，用于生产观测报表、业务报告摘要和
+   业务报告差异明细。
+
+审计导出支持按以下维度导出：
 
 - scene
 - slot
@@ -696,9 +702,8 @@ aegis:
 - status
 - 时间窗口
 
-单次导出默认最多 1000 条，上限 10000 条。当前实现为同步 CSV 响应，不落盘、
-不创建后台任务；审计规模超过上限时应按时间窗口分批导出。后续如演进为异步
-导出任务，必须保留“导出任务自身进入审计”的约束。
+单次审计导出默认最多 1000 条，上限 10000 条。当前实现为同步 CSV 响应，不
+落盘、不创建后台任务；审计规模超过上限时应按时间窗口分批导出。
 
 当前 API：
 
@@ -747,6 +752,50 @@ operationId,operationType,sceneId,slotId,operator,principalSource,status,timesta
 `SUBMITTED / SUCCESS / FAILED` 快照全部追加到 `id_admin_audit_record`，
 主键为 `(operation_id, record_seq)`；审计列表与详情只返回每个操作的最新
 快照。没有 MyBatis 基础设施时退回内存实现，仅用于本地开发。
+
+生产 / 业务报表异步导出已实现。请求必须携带类型、导出范围、历史条数和
+`reason`：
+
+| 类型 | 语义 | 必填范围 |
+| --- | --- | --- |
+| `OBSERVATION` | 生产观测报表 | `sceneId` 可选，`historyLimit` |
+| `BUSINESS_SUMMARY` | 业务抽样报告摘要列表 | `sceneId` 可选，`historyLimit` |
+| `BUSINESS_DETAIL` | 单个业务报告差异明细 | `targetReportId` |
+
+任务状态机：
+
+```text
+PENDING → RUNNING → SUCCESS
+PENDING / RUNNING → FAILED
+```
+
+执行流程：
+
+1. 认证并校验 `REPORT_EXPORT_SUBMIT` 权限；
+2. 校验类型、范围和 `historyLimit`（1～1000）；
+3. 写入 `REPORT_EXPORT_SUBMIT / SUBMITTED` 审计；
+4. 先持久化 `PENDING` 任务，再投递单线程导出执行器；
+5. 执行器以 CAS 推进 `RUNNING`，读取报表数据并生成 UTF-8 CSV；
+6. 成功后写入 `SUCCESS / row_count / content`，失败则写入 `FAILED` 与
+   `errorMessage`，不返回半成品；
+7. 值班或审计人员通过任务列表和详情跟踪状态，只有 `SUCCESS` 任务可下载。
+
+报表导出 API：
+
+```text
+POST /api/report-exports
+GET  /api/report-exports
+GET  /api/report-exports/{taskId}
+GET  /api/report-exports/{taskId}/content
+```
+
+权限为 `REPORT_EXPORT_SUBMIT / REPORT_EXPORT_READ`。默认 `OPERATOR` 和
+`AUDITOR` 可以提交与查询，`VIEWER / ONCALL` 不具备导出权限；`ADMIN` 自动具备。
+
+留存语义：`SUCCESS / FAILED` 终态任务默认保留 90 天，由
+`aegis.id.admin.report-export.retention-millis` 控制；清理周期由
+`aegis.id.admin.report-export.cleanup-interval-millis` 控制。超过保留期的任务
+连同 CSV 内容一起删除，`PENDING / RUNNING` 永远不参与自动清理。
 
 ## 8. 高危操作流程
 
@@ -907,6 +956,7 @@ DB 条件更新 epoch = epoch + 1
 | 槽迁移 | ❌ | ✅ | 审批后 | 建议 | ❌ |
 | 废弃区间 | ❌ | ✅ | 审批后 | ❌ | ❌ |
 | 导出审计 | ❌ | ✅ | ✅ | ✅ | ✅ |
+| 导出生产 / 业务报表 | ❌ | ✅ | ❌ | ❌ | ✅ |
 | 修改系统配置 | ❌ | ✅ | ❌ | ❌ | ❌ |
 
 ## 9.2 审批规则
@@ -968,8 +1018,9 @@ GET  /api/approvals
 
 该底座不等于完整产品权限系统。资源级隔离（例如“业务研发只能查看自有场景”）、
 公司统一审批平台适配、强制下线、账号生命周期仍需公司 SSO / RBAC 完成。
-当前工程已内置 `AUDITOR` 角色、审计持久化和同步 CSV 导出；仍需补齐的是
-公司身份系统对接、资源级隔离、审批页面、强制下线和异步导出任务。
+当前工程已内置 `AUDITOR` 角色、审计持久化、同步审计 CSV 导出和生产 /
+业务报表异步导出；仍需补齐的是公司身份系统对接、资源级隔离、审批页面、
+强制下线和异步审计导出任务。
 
 ## 10. API 契约原则
 
@@ -1009,6 +1060,11 @@ GET    /api/business-reconciliations/{reportId}
 GET    /api/audits/operations
 GET    /api/audits/operations/{operationId}
 POST   /api/audits/exports
+
+POST   /api/report-exports
+GET    /api/report-exports
+GET    /api/report-exports/{taskId}
+GET    /api/report-exports/{taskId}/content
 
 POST   /api/approvals
 POST   /api/approvals/{approvalId}/approve

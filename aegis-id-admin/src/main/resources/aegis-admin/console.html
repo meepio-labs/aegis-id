@@ -315,6 +315,7 @@
     <button data-view="failover">DB_ONLY 切换</button>
     <button data-view="recovery">DB_ONLY 恢复</button>
     <button data-view="observation">生产报表</button>
+    <button data-view="report-export">报表导出</button>
     <button data-view="audit">审计</button>
     <button data-view="api">API 调试</button>
 </nav>
@@ -634,6 +635,66 @@
                 <h2>槽容量水位</h2>
                 <p>容量按“预占即消耗”计算。WARNING 应规划扩容，CRITICAL 必须立即处理，localSeq 永不回绕。</p>
                 <div id="observation-capacities-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-report-export">
+        <div class="grid">
+            <div class="card wide">
+                <h2>提交报表导出</h2>
+                <p>导出是异步任务：提交成功只表示任务已受理，必须等待任务状态变为 SUCCESS 后才能下载 CSV。所有导出都会记录请求人、原因和范围。</p>
+                <div class="fields">
+                    <div class="field">
+                        <label>导出类型</label>
+                        <select id="report-export-type">
+                            <option value="OBSERVATION">生产观测报表</option>
+                            <option value="BUSINESS_SUMMARY">业务对账摘要</option>
+                            <option value="BUSINESS_DETAIL">业务对账明细</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>sceneId（OBSERVATION / SUMMARY 可选）</label>
+                        <input id="report-export-scene" placeholder="order">
+                    </div>
+                    <div class="field">
+                        <label>targetReportId（仅 BUSINESS_DETAIL）</label>
+                        <input id="report-export-target">
+                    </div>
+                    <div class="field">
+                        <label>historyLimit（1～1000）</label>
+                        <input id="report-export-limit" type="number" min="1" max="1000" value="100">
+                    </div>
+                    <div class="field">
+                        <label>导出原因（必填）</label>
+                        <input id="report-export-reason" placeholder="审批单 / 工单 / 事故编号">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="submit-report-export">提交导出任务</button>
+                    <button id="load-report-exports" class="secondary">刷新任务列表</button>
+                </div>
+                <div id="report-export-submit-result" class="result"></div>
+                <p class="hint">BUSINESS_DETAIL 必须填写 targetReportId；其他类型不能填写。PENDING / RUNNING / FAILED 任务不能下载内容。</p>
+            </div>
+            <div class="card wide">
+                <h2>导出任务历史</h2>
+                <p>只展示任务元数据，不加载 CSV 内容。超过留存期的成功和失败任务会被清理；未决任务不会自动删除。</p>
+                <div id="report-exports-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>查询导出任务</h2>
+                <div class="fields">
+                    <div class="field">
+                        <label>taskId</label>
+                        <input id="report-export-task-id" placeholder="task uuid">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="load-report-export">查询任务</button>
+                    <button id="download-report-export" class="secondary">下载成功 CSV</button>
+                </div>
+                <div id="report-export-detail-result" class="result"></div>
             </div>
         </div>
     </section>
@@ -1129,6 +1190,103 @@
             });
         }
 
+        function submitReportExport() {
+            var type = value('report-export-type');
+            var scene = value('report-export-scene');
+            var target = value('report-export-target');
+            var limitText = value('report-export-limit');
+            var reason = value('report-export-reason');
+            var limit = limitText === '' ? 100 : Number(limitText);
+            if (type === '') {
+                throw new Error('导出类型不能为空');
+            }
+            if (isNaN(limit) || limit < 1 || limit > 1000) {
+                throw new Error('historyLimit 必须在 1～1000 之间');
+            }
+            if (reason === '') {
+                throw new Error('导出原因不能为空');
+            }
+            if (type === 'BUSINESS_DETAIL' && target === '') {
+                throw new Error('BUSINESS_DETAIL 必须填写 targetReportId');
+            }
+            if (type !== 'BUSINESS_DETAIL' && target !== '') {
+                throw new Error('targetReportId 只允许 BUSINESS_DETAIL 使用');
+            }
+            var body = {
+                type: type,
+                historyLimit: limit,
+                reason: reason
+            };
+            if (scene !== '') {
+                body.sceneId = scene;
+            }
+            if (target !== '') {
+                body.targetReportId = target;
+            }
+            run('report-export-submit-result', function () {
+                return request('POST', '/api/report-exports', body).then(function (response) {
+                    loadReportExports();
+                    return response;
+                });
+            });
+        }
+
+        function loadReportExports() {
+            run('report-exports-result', function () {
+                return request('GET', '/api/report-exports?limit=100');
+            });
+        }
+
+        function loadReportExport() {
+            var taskId = value('report-export-task-id');
+            if (taskId === '') {
+                throw new Error('taskId 不能为空');
+            }
+            run('report-export-detail-result', function () {
+                return request('GET', '/api/report-exports/'
+                    + encodeURIComponent(taskId));
+            });
+        }
+
+        function downloadReportExport() {
+            var taskId = value('report-export-task-id');
+            if (taskId === '') {
+                alert('taskId 不能为空');
+                return;
+            }
+            var headers = {'Accept': 'text/csv'};
+            if (token !== '') {
+                headers[TOKEN_HEADER] = token;
+            }
+            fetch('/api/report-exports/' + encodeURIComponent(taskId) + '/content', {
+                headers: headers
+            }).then(function (response) {
+                if (response.ok) {
+                    return response.blob();
+                }
+                return response.text().then(function (text) {
+                    var message = '下载失败：' + response.status;
+                    try {
+                        message = JSON.parse(text).message || message;
+                    } catch (error) {
+                        // 非 JSON 错误时保留 HTTP 状态信息。
+                    }
+                    throw new Error(message);
+                });
+            }).then(function (blob) {
+                var url = URL.createObjectURL(blob);
+                var link = document.createElement('a');
+                link.href = url;
+                link.download = 'aegis-report-' + taskId + '.csv';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+            }).catch(function (error) {
+                alert(error.message);
+            });
+        }
+
         function loadAudits() {
             run('audits-result', function () {
                 return request('GET', '/api/audits/operations?limit=100');
@@ -1246,6 +1404,10 @@
                 });
             }
             $('load-observation').addEventListener('click', loadObservation);
+            $('submit-report-export').addEventListener('click', submitReportExport);
+            $('load-report-exports').addEventListener('click', loadReportExports);
+            $('load-report-export').addEventListener('click', loadReportExport);
+            $('download-report-export').addEventListener('click', downloadReportExport);
             $('load-audits').addEventListener('click', loadAudits);
             $('export-audits').addEventListener('click', exportAudits);
             $('run-api').addEventListener('click', runApi);

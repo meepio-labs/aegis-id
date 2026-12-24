@@ -302,7 +302,7 @@
 - 内置单页 Web UI：
   - 管理控制面开启后访问 `/console`；
   - 覆盖场景 / 槽位查询、手动对账、事件处置、审批流、DB_ONLY 切换 /
-    恢复会话、生产观测报表、审计查询和 API 调试；
+    恢复会话、生产观测报表、报表异步导出、审计查询和 API 调试；
   - 页面本身不保存权威状态，所有请求仍由服务端 API 认证和授权；
   - 管理凭据仅保存在浏览器 `sessionStorage`，关闭标签页后失效；
   - `aegis.id.admin.ui.enabled=false` 可只保留 API 形态。
@@ -313,7 +313,7 @@
   - EXTERNAL 模式要求宿主提供自定义 SSO / RBAC 适配，缺失时启动失败。
 - 内置 `VIEWER / ONCALL / OPERATOR / ADMIN / AUDITOR` 角色和
   `AdminPermission` 能力权限，覆盖场景、槽、range、alloc、审批、对账、
-  生产报表和审计。
+  生产报表、报表导出和审计。
 - 查询场景、槽、range 授权、alloc 观测和操作审计。
 - 场景分页查询，支持 `mode / status / ownerApp` 过滤。
 - 查询场景下全部槽，按 `slotId` 升序返回。
@@ -362,6 +362,23 @@
   - 需要独立的 `AUDIT_EXPORT` 权限；
   - 导出动作自身记录 `SUBMITTED → SUCCESS / FAILED` 审计；
   - 成功审计 message 只记录导出行数，不记录 CSV 内容。
+- 报表异步导出：
+  - 支持生产观测报表、业务抽样报告摘要和单条业务报告差异明细三类 CSV；
+  - API 为 `POST /api/report-exports`、`GET /api/report-exports`、
+    `GET /api/report-exports/{taskId}` 和
+    `GET /api/report-exports/{taskId}/content`；
+  - 任务状态机为 `PENDING → RUNNING → SUCCESS`，
+    `PENDING / RUNNING → FAILED`；
+  - 提交接口的 `SUCCESS` 表示任务受理成功，不表示 CSV 已生成；
+  - 先持久化 PENDING 再投递单线程执行器，状态推进使用条件 UPDATE；
+  - `historyLimit` 默认 100、范围 1～1000，`BUSINESS_DETAIL` 必须携带
+    `targetReportId`；
+  - 请求人来自服务端认证主体，`reason` 必填，提交动作写操作审计；
+  - 只有 `SUCCESS` 任务允许下载，失败任务保留原因且不返回半成品；
+  - 有 MyBatis 基础设施时自动写入 `id_report_export_task`，无 DB 时退回
+    容量受控内存实现；
+  - 留存清理只删除超过保留期的 `SUCCESS / FAILED` 终态任务，默认 90 天；
+  - 权限拆分为 `REPORT_EXPORT_SUBMIT / REPORT_EXPORT_READ`。
 - 内置审批流：
   - 审批状态机为 `PENDING / APPROVED / REJECTED / CANCELED / CONSUMED`；
   - 支持提交、通过、拒绝、撤销、单条查询和列表查询；
@@ -442,7 +459,8 @@
   `resumeSlotFromDbOnly`，并要求独立 `SLOT_RECOVER_DB_ONLY` 权限。
 - 管理后台测试覆盖认证、403 授权拒绝、可信审计、审批双人复核、审批复用
   冲突、确认协议、404、409、对账行为、持久化审计快照、审批持久化和
-  CSV 导出、生产观测报表的重复 / 跳号 / 停滞 / 容量语义和自动装配。
+  CSV 导出、生产观测报表的重复 / 跳号 / 停滞 / 容量语义、报表异步导出 /
+  留存清理和自动装配。
 
 ### 服务形态
 
@@ -518,7 +536,7 @@
 | server | 17 个测试通过（含 REMOTE 数据面、注册生命周期、数据源装配、MyBatis 装配和 K8s 探针） |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
-| admin | 156 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、DB_ONLY 恢复编排、生产观测报表、业务对账报告持久化 / 历史查询和 Web UI） |
+| admin | 177 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、DB_ONLY 恢复编排、生产观测报表、报表异步导出与留存清理、业务对账报告持久化 / 历史查询和 Web UI） |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -617,9 +635,10 @@ public interface RedisScriptExecutor {
 
 核心只读对账器、结构化报告、告警监听器、可调度 Job 和 Boot 定时对账自动装配
 已实现，并补充了执行记录、结果 / 差异 / 耗时指标、管理 API 查询、业务抽样
-报告持久化与独立检索、生产观测报表和 Web UI 基础查询入口。尚未实现：
+报告持久化与独立检索、生产观测报表、报表异步导出、终态留存清理和 Web UI
+基础查询入口。尚未实现：
 
-- 生产报表的长周期留存、异步导出和趋势分析；
+- 生产报表趋势分析；
 - Runbook 时间线页面和业务补偿工单的自动编排。
 
 ### 管理后台 UI 与生产级权限
@@ -628,8 +647,8 @@ public interface RedisScriptExecutor {
 
 - 公司 SSO / RBAC 的具体适配（安全 SPI 已提供）；
 - 公司统一审批平台的接入适配（内置审批 API 与存储 SPI 已提供）；
-- 异步审计导出任务和长周期留存治理；
-- 批量巡检、报表异步导出和告警工作台；
+- 异步审计导出任务（生产 / 业务报表异步导出已实现）；
+- 批量巡检和告警工作台；
 - 更细粒度的分步向导、时间线展示和更多高危动作的审批编排。
 
 ### 严格连号
@@ -671,7 +690,7 @@ public interface RedisScriptExecutor {
 1. 为 Jedis / Lettuce / Redisson 适配器补充真实 Redis 压测和代理拓扑支持。
 2. 用真实 Redis Cluster / Sentinel 验证 Lua 脚本、hash tag、拓扑重定向和主从切换。
 3. 接入真实入口隔离适配器，并完成 DB_ONLY 恢复 NORMAL 的完整编排与演练。
-4. 为生产观测报表补齐长周期留存、异步导出和趋势分析。
+4. 为生产观测报表补齐趋势分析。
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。

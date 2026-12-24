@@ -70,7 +70,9 @@ public enum AdminRole {
             AdminPermission.INCIDENT_READ,
             AdminPermission.INCIDENT_ACK,
             AdminPermission.INCIDENT_RESOLVE,
-            AdminPermission.OBSERVATION_REPORT_READ)),
+            AdminPermission.OBSERVATION_REPORT_READ,
+            AdminPermission.REPORT_EXPORT_SUBMIT,
+            AdminPermission.REPORT_EXPORT_READ)),
 
     /** 平台管理员：当前已实现控制面的全部权限。 */
     ADMIN(EnumSet.allOf(AdminPermission.class)),
@@ -92,7 +94,9 @@ public enum AdminRole {
             AdminPermission.AUDIT_EXPORT,
             AdminPermission.APPROVAL_READ,
             AdminPermission.INCIDENT_READ,
-            AdminPermission.OBSERVATION_REPORT_READ));
+            AdminPermission.OBSERVATION_REPORT_READ,
+            AdminPermission.REPORT_EXPORT_SUBMIT,
+            AdminPermission.REPORT_EXPORT_READ));
 
     /** 该角色的默认权限集合。构造后不可修改。 */
     private final Set<AdminPermission> permissions;
