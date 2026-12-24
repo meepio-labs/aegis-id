@@ -83,6 +83,15 @@ public final class AdminApiExceptionHandler {
                 ex.getMessage());
     }
 
+    @ExceptionHandler(AdminObservationNotificationUnavailableException.class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    @ResponseBody
+    public ErrorResponse observationNotificationUnavailable(
+            AdminObservationNotificationUnavailableException ex) {
+        return new ErrorResponse("OBSERVATION_NOTIFICATION_UNAVAILABLE",
+                ex.getMessage());
+    }
+
     /**
      * 映射底层 Aegis ID 异常。
      *

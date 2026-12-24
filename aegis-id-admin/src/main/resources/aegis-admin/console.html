@@ -272,6 +272,48 @@
             font-size: 12px;
         }
 
+        .trend-warning {
+            margin: 0 0 12px;
+            padding: 9px 12px;
+            color: var(--warn);
+            background: #fffaeb;
+            border: 1px solid #fedf89;
+            border-radius: 6px;
+        }
+
+        .trend-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 12px;
+            margin-bottom: 12px;
+        }
+
+        .trend-chart {
+            min-width: 0;
+            padding: 10px;
+            background: #fbfcfe;
+            border: 1px solid #e8ecf3;
+            border-radius: 6px;
+        }
+
+        .trend-chart h3 {
+            margin: 0 0 6px;
+            font-size: 13px;
+            color: var(--muted);
+        }
+
+        .trend-chart svg {
+            display: block;
+            width: 100%;
+            height: auto;
+            overflow: visible;
+        }
+
+        .trend-chart svg text {
+            color: var(--muted);
+            font-size: 11px;
+        }
+
         .wide {
             grid-column: 1 / -1;
         }
@@ -669,6 +711,24 @@
                     <button id="evaluate-observation-alerts">评估告警</button>
                 </div>
                 <div id="observation-alert-result" class="result"></div>
+            </div>
+            <div class="card wide">
+                <h2>告警外发</h2>
+                <p>只外发已落库的事件，不自动冻结槽或提升 epoch。每个 Webhook 通道的结果独立展示；部分通道失败不会删除事件，也不会掩盖其他通道的送达结果。</p>
+                <div class="fields">
+                    <div class="field">
+                        <label>eventId（必填）</label>
+                        <input id="observation-notify-event" placeholder="event-001">
+                    </div>
+                    <div class="field">
+                        <label>reason（必填）</label>
+                        <input id="observation-notify-reason" placeholder="值班手动补发提醒">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="notify-observation-alert">外发告警</button>
+                </div>
+                <div id="observation-notify-result" class="result"></div>
             </div>
             <div class="card">
                 <h2>重复与疑似重复</h2>
@@ -1287,22 +1347,140 @@
                 query += '&toMillis=' + toMillis;
             }
 
-            run('observation-trend-result', function () {
-                return request('GET', query).then(function (report) {
-                    return {
-                        sceneId: report.sceneId === null ? 'ALL' : report.sceneId,
-                        fromMillis: report.fromMillis,
-                        toMillis: report.toMillis,
-                        bucketMillis: report.bucketMillis,
-                        snapshotCount: report.snapshotCount,
-                        dataComplete: report.dataComplete,
-                        evidenceWarning: report.dataComplete
-                            ? ''
-                            : '窗口内观测证据不完整，不能把空趋势点或低风险值解释为健康',
-                        points: report.points
-                    };
+            return request('GET', query);
+        }
+
+        function renderObservationTrendReport(report) {
+            var scene = report.sceneId === null ? 'ALL' : report.sceneId;
+            var html = '';
+            if (!report.dataComplete) {
+                html += '<div class="trend-warning">窗口内观测证据不完整，不能把空趋势点或低风险值解释为健康。</div>';
+            }
+            html += '<table><tbody>'
+                + '<tr><th>sceneId</th><td>' + escapeHtml(scene) + '</td></tr>'
+                + '<tr><th>fromMillis</th><td>' + report.fromMillis + '</td></tr>'
+                + '<tr><th>toMillis</th><td>' + report.toMillis + '</td></tr>'
+                + '<tr><th>bucketMillis</th><td>' + report.bucketMillis + '</td></tr>'
+                + '<tr><th>snapshotCount</th><td>' + report.snapshotCount + '</td></tr>'
+                + '<tr><th>dataComplete</th><td>' + report.dataComplete + '</td></tr>'
+                + '</tbody></table>';
+            html += '<div class="trend-grid">'
+                + trendChart(report.points, '已确认重复（峰值）', '#b42318',
+                    function (point) { return point.maxConfirmedDuplicateCount; })
+                + trendChart(report.points, '疑似重复风险（峰值）', '#b54708',
+                    function (point) { return point.maxDuplicateRiskCount; })
+                + trendChart(report.points, '永久跳号估算（峰值）', '#6941c6',
+                    function (point) { return point.maxEstimatedSkippedIdCount; })
+                + trendChart(report.points, '停滞槽位（峰值）', '#d0d5dd',
+                    function (point) { return point.maxStalledSlotCount; })
+                + trendChart(report.points, '恢复耗时（峰值，毫秒）', '#155eef',
+                    function (point) { return point.maxRecoveryLatencyMillis; })
+                + trendChart(report.points, '容量风险（W=黄，C=红）', '#0b9f6e',
+                    function (point) {
+                        return point.maxCapacityWarningCount
+                            + point.maxCapacityCriticalCount;
+                    })
+                + '</div>';
+            html += renderTable(prepareTrendRows(report.points));
+            return html;
+        }
+
+        function trendChart(points, title, color, extractor) {
+            var width = 640;
+            var height = 160;
+            var left = 56;
+            var right = 16;
+            var top = 18;
+            var bottom = 30;
+            if (points.length === 0) {
+                return '<div class="trend-chart"><h3>' + escapeHtml(title)
+                    + '</h3><div class="empty">没有数据</div></div>';
+            }
+
+            var values = [];
+            var i;
+            var max = 0;
+            for (i = 0; i < points.length; i++) {
+                var current = Number(extractor(points[i]));
+                if (isNaN(current)) {
+                    current = 0;
+                }
+                values.push(current);
+                if (current > max) {
+                    max = current;
+                }
+            }
+            if (max === 0) {
+                max = 1;
+            }
+
+            var plotWidth = width - left - right;
+            var plotHeight = height - top - bottom;
+            var coordinates = [];
+            for (i = 0; i < values.length; i++) {
+                var x = values.length === 1
+                    ? left + plotWidth / 2
+                    : left + plotWidth * i / (values.length - 1);
+                var y = top + plotHeight * (1 - values[i] / max);
+                coordinates.push(x.toFixed(1) + ',' + y.toFixed(1));
+            }
+
+            return '<div class="trend-chart"><h3>' + escapeHtml(title)
+                + '</h3><svg viewBox="0 0 ' + width + ' ' + height
+                + '" role="img" aria-label="' + escapeHtml(title) + '">'
+                + '<line x1="' + left + '" y1="' + (top + plotHeight)
+                + '" x2="' + (width - right) + '" y2="'
+                + (top + plotHeight) + '" stroke="#d8dee8"/>'
+                + '<line x1="' + left + '" y1="' + top + '" x2="' + left
+                + '" y2="' + (top + plotHeight) + '" stroke="#d8dee8"/>'
+                + '<text x="8" y="' + (top + 12) + '" class="axis">'
+                + escapeHtml(String(max)) + '</text>'
+                + '<text x="8" y="' + (top + plotHeight) + '" class="axis">0</text>'
+                + '<polyline fill="none" stroke="' + color
+                + '" stroke-width="2" points="'
+                + coordinates.join(' ') + '"/>'
+                + '<circle cx="' + coordinates[0].split(',')[0]
+                + '" cy="' + coordinates[0].split(',')[1]
+                + '" r="3" fill="' + color + '"/>'
+                + '<circle cx="' + coordinates[coordinates.length - 1].split(',')[0]
+                + '" cy="' + coordinates[coordinates.length - 1].split(',')[1]
+                + '" r="3" fill="' + color + '"/>'
+                + '<text x="' + left + '" y="' + (height - 8)
+                + '" class="axis">' + escapeHtml(formatTrendTime(
+                    points[0].bucketStartMillis)) + '</text>'
+                + '<text x="' + (width - right) + '" y="' + (height - 8)
+                + '" text-anchor="end" class="axis">'
+                + escapeHtml(formatTrendTime(
+                    points[points.length - 1].bucketStartMillis)) + '</text>'
+                + '</svg></div>';
+        }
+
+        function prepareTrendRows(points) {
+            var rows = [];
+            var i;
+            for (i = 0; i < points.length; i++) {
+                var point = points[i];
+                rows.push({
+                    bucketStartMillis: point.bucketStartMillis,
+                    snapshotCount: point.snapshotCount,
+                    confirmedDuplicate: point.maxConfirmedDuplicateCount,
+                    duplicateRisk: point.maxDuplicateRiskCount,
+                    estimatedSkipped: point.maxEstimatedSkippedIdCount,
+                    stalledSlots: point.maxStalledSlotCount,
+                    recoveryMillis: point.maxRecoveryLatencyMillis,
+                    capacityWarning: point.maxCapacityWarningCount,
+                    capacityCritical: point.maxCapacityCriticalCount
                 });
-            });
+            }
+            return rows;
+        }
+
+        function formatTrendTime(value) {
+            var date = new Date(Number(value));
+            if (isNaN(date.getTime())) {
+                return String(value);
+            }
+            return date.toLocaleTimeString();
         }
 
         function evaluateObservationAlerts() {
@@ -1330,6 +1508,23 @@
                         incidents: response.result
                     };
                 });
+            });
+        }
+
+        function notifyObservationAlert() {
+            var eventId = value('observation-notify-event');
+            var reason = value('observation-notify-reason');
+            if (eventId === '') {
+                throw new Error('eventId 不能为空');
+            }
+            if (reason === '') {
+                throw new Error('reason 不能为空');
+            }
+            var path = '/api/observation/alerts/'
+                + encodeURIComponent(eventId) + '/notify?reason='
+                + encodeURIComponent(reason);
+            run('observation-notify-result', function () {
+                return request('POST', path);
             });
         }
 
@@ -1547,8 +1742,17 @@
                 });
             }
             $('load-observation').addEventListener('click', loadObservation);
-            $('load-observation-trend').addEventListener('click', loadObservationTrend);
+            $('load-observation-trend').addEventListener('click', function () {
+                Promise.resolve().then(loadObservationTrend)
+                    .then(renderObservationTrendReport)
+                    .catch(function (error) {
+                        $('observation-trend-result').innerHTML =
+                            '<div class="empty">'
+                            + escapeHtml(error.message) + '</div>';
+                    });
+            });
             $('evaluate-observation-alerts').addEventListener('click', evaluateObservationAlerts);
+            $('notify-observation-alert').addEventListener('click', notifyObservationAlert);
             $('submit-report-export').addEventListener('click', submitReportExport);
             $('load-report-exports').addEventListener('click', loadReportExports);
             $('load-report-export').addEventListener('click', loadReportExport);

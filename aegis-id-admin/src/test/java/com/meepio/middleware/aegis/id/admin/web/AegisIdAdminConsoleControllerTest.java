@@ -28,7 +28,14 @@ public class AegisIdAdminConsoleControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
                 .andExpect(content().string(containsString("Aegis ID Admin Console")))
-                .andExpect(content().string(containsString("view-report-export")));
+                .andExpect(content().string(containsString("view-report-export")))
+                .andExpect(content().string(containsString(
+                        "observation-notify-event")))
+                .andExpect(content().string(containsString(
+                        "notify-observation-alert")))
+                .andExpect(content().string(containsString(
+                        "load-observation-trend")))
+                .andExpect(content().string(containsString("trend-chart")));
     }
 
     /**

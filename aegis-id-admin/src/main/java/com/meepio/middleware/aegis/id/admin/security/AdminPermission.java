@@ -125,6 +125,15 @@ public enum AdminPermission {
     OBSERVATION_ALERT_EVALUATE,
 
     /**
+     * 手动外发一个观测告警事件。
+     *
+     * <p>通知会把场景、槽位、错误码和事件摘要发送到外部 Webhook 或企业
+     * IM。该能力独立于评估权限：允许值班评估风险，不等于允许把生产
+     * 信息发送到外部系统。</p>
+     */
+    OBSERVATION_ALERT_NOTIFY,
+
+    /**
      * 提交报表异步导出任务。
      *
      * <p>导出可能批量带出业务样本键、故障窗口和操作原因，并生成可反复
