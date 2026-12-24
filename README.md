@@ -37,9 +37,9 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-drill` | 协议级确定性故障演练：DB / Redis 响应丢失、Redis 回退、重启恢复、并发补段和序列耗尽 |
 | `aegis-id-mybatis` | MyBatis DB 权威实现，附 H2 / MySQL DDL |
 | `aegis-id-redis` | Redis Lua 原子 install / allocate / get，内置 Socket + RESP 最小执行器，并支持自定义客户端适配 |
-| `aegis-id-redis-jedis` | Jedis 连接池适配器，默认单机 Redis，自动复用宿主 `JedisPool` |
-| `aegis-id-redis-lettuce` | Lettuce 适配器，默认单机 Redis，自动复用宿主 `RedisClient` / `StatefulRedisConnection` / `RedisCommands` |
-| `aegis-id-redis-redisson` | Redisson 适配器，默认单机 Redis，自动复用宿主 `RedissonClient` / `RScript` |
+| `aegis-id-redis-jedis` | Jedis 适配器，支持单机 / Cluster / Sentinel，自动复用宿主连接资源 |
+| `aegis-id-redis-lettuce` | Lettuce 适配器，支持单机 / Cluster / Sentinel，自动复用宿主连接资源 |
+| `aegis-id-redis-redisson` | Redisson 适配器，支持单机 / Cluster / Sentinel，自动复用宿主连接资源 |
 | `aegis-id-spring` | 纯 Spring 装配 |
 | `aegis-id-spring-boot-starter` | Spring Boot 2 / 3 / 4 自动装配 |
 | `aegis-id-registry-api` | 注册中心中性 SPI：实例模型、注册客户端、端点选择器和内存 / 轮询实现 |
@@ -171,8 +171,8 @@ starter 会按 `aegis.id.redis.*` 创建内置 `SocketRedisScriptExecutor`。它
 Redis、AUTH、SELECT 和超时配置，但每次执行使用短连接，不支持连接池、Cluster 和
 Sentinel，只适合最小集成和低频验证。
 
-生产环境建议提供自定义 `RedisScriptExecutor` Bean，接入宿主应用已有的 Jedis /
-Lettuce / Redisson 或公司统一 Redis 客户端。
+生产环境建议优先复用宿主已有的 Jedis / Lettuce / Redisson 连接；接入代理、
+统一 Redis 网关或公司统一 SDK 时，仍应提供自定义 `RedisScriptExecutor` Bean。
 
 ### Redis 客户端选择
 
@@ -181,9 +181,9 @@ Lettuce / Redisson 或公司统一 Redis 客户端。
 | 取值 | 自动创建内容 | 适用场景 |
 | --- | --- | --- |
 | `socket` | 内置短连接 `SocketRedisScriptExecutor` | 最小集成、低频验证、无第三方 Redis 客户端依赖 |
-| `jedis` | `JedisPool` + `JedisRedisScriptExecutor` | 已使用或接受 Jedis 连接池的单机 Redis |
-| `lettuce` | `RedisClient` / `StatefulRedisConnection` + `LettuceRedisScriptExecutor` | 已使用或接受 Lettuce / Netty 的单机 Redis |
-| `redisson` | `RedissonClient` + `RedissonRedisScriptExecutor` | 已使用或接受 Redisson 连接管理的单机 Redis |
+| `jedis` | `JedisPool` / `JedisSentinelPool` / `JedisCluster` + `JedisRedisScriptExecutor` | 已使用或接受 Jedis 的单机、Cluster、Sentinel |
+| `lettuce` | `RedisClient` / `RedisClusterClient` / 连接 + `LettuceRedisScriptExecutor` | 已使用或接受 Lettuce / Netty 的单机、Cluster、Sentinel |
+| `redisson` | `RedissonClient` + `RedissonRedisScriptExecutor` | 已使用或接受 Redisson 连接管理的单机、Cluster、Sentinel |
 
 连接池参数：
 
@@ -233,9 +233,56 @@ aegis:
 `RedisScriptExecutor` Bean 仍然优先，宿主已有的 `JedisPool`、
 `RedisCommands` 或 `RScript` 也会被优先复用，避免重复建连。
 
-当前三个适配器的自动装配只覆盖单机 Redis；Cluster、Sentinel、代理或公司统一
-Redis SDK 请继续提供自定义 `RedisScriptExecutor`。适配器只负责连接与传输，
-不改写 `RedisScripts` 常量，也不改变 DB / Redis 的正确性边界。
+### Redis 拓扑配置
+
+单机模式保持原有 `host + port` 配置，默认 `topology=single`。
+
+Redis Cluster：
+
+```yaml
+aegis:
+  id:
+    redis:
+      client: jedis
+      topology: cluster
+      nodes:
+        - redis-cluster-1.middleware.svc.cluster.local:6379
+        - redis-cluster-2.middleware.svc.cluster.local:6379
+      database: 0
+      cluster-max-attempts: 5
+```
+
+Redis Sentinel：
+
+```yaml
+aegis:
+  id:
+    redis:
+      client: lettuce
+      topology: sentinel
+      nodes:
+        - redis-sentinel-1.middleware.svc.cluster.local:26379
+        - redis-sentinel-2.middleware.svc.cluster.local:26379
+      sentinel-master: aegis-id-master
+      sentinel-password: sentinel-secret
+      password: redis-secret
+      database: 0
+```
+
+配置规则：
+
+- `socket` 客户端只支持 `single`；
+- Cluster 的 `database` 必须为 `0`；
+- Cluster 的 `nodes` 是种子节点，客户端会继续发现完整拓扑；
+- Sentinel 的 `nodes` 是哨兵地址，master 由 `sentinel-master` 指定；
+- `password` 用于 Redis 数据节点，`sentinel-password` 用于启用 ACL 的哨兵进程；
+- state 与 alloc key 使用同一个槽级 hash tag，Cluster 下会落在同一个 slot，
+  Lua 仍保持原子执行。
+
+适配器只负责连接与传输，不改写 `RedisScripts` 常量，也不改变 DB / Redis
+的正确性边界。代理、统一 Redis 网关和公司统一 SDK 仍建议提供自定义
+`RedisScriptExecutor`。真实 Redis Cluster / Sentinel 的主从切换、复制延迟和
+旧主隔离演练尚未完成，不能仅凭客户端拓扑支持宣称绝对不重复。
 
 ## 运行观测与优雅调度
 
@@ -764,10 +811,10 @@ mvn -o test
 - core：41 个测试（含对账器、业务 ID 抽样对账、执行记录、场景 / 槽查询、多监听器异常隔离与任务异常隔离）
 - mybatis：22 个 H2 集成测试（含严格连号、场景 / 槽查询和对账报告持久化）
 - redis：6 个测试，包含 Socket + RESP 协议测试
-- redis-jedis：5 个自动装配与执行器测试
-- redis-lettuce：4 个自动装配与执行器测试
-- redis-redisson：4 个自动装配与执行器测试
-- spring-boot-starter：9 个自动装配测试（含 DB 对账存储、自定义存储覆盖和全量对账监听器组合）
+- redis-jedis：7 个自动装配与执行器测试
+- redis-lettuce：6 个自动装配与执行器测试
+- redis-redisson：5 个自动装配与执行器测试
+- spring-boot-starter：10 个自动装配与属性绑定测试（含 Redis 拓扑校验、DB 对账存储、自定义存储覆盖和全量对账监听器组合）
 - registry-api：8 个注册中心 SPI 测试
 - server：17 个 REMOTE 数据面 / 注册生命周期 / 数据源装配 / MyBatis 装配 / K8s 探针测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
@@ -792,7 +839,7 @@ mvn -o test
 
 本版本尚未提供：
 
-- Jedis / Lettuce / Redisson 适配器的 Cluster、Sentinel、代理和公司统一 Redis SDK 接入（当前适配器仅支持单机 Redis 自动装配）
+- Jedis / Lettuce / Redisson 适配器的代理和公司统一 Redis SDK 接入（单机、Cluster、Sentinel 自动装配已提供，真实 Cluster / Sentinel 故障演练未完成）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
 - 管理后台 UI、事件中心页面和重复 / 跳号 / 停滞报表（事件中心 API 已实现；单槽对账历史已支持 DB 持久化，业务抽样对账当前仅提供实时 API）
 - 公司 SSO / RBAC 具体适配、公司统一审批平台适配和异步审计导出任务
@@ -803,4 +850,4 @@ mvn -o test
 中性 SPI，但还不是完整服务化形态；生产使用前仍需补充真实注册中心适配、探活策略和
 优雅下线演练。
 
-不要将当前版本直接作为生产唯一性承诺上线。上线前必须先完成实现状态文档中的故障演练和真实 Redis / Cluster 验证。
+不要将当前版本直接作为生产唯一性承诺上线。上线前必须先完成实现状态文档中的故障演练和真实 Redis / Cluster / Sentinel 验证。

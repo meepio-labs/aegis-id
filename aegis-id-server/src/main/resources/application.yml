@@ -36,10 +36,15 @@ aegis:
     intent-directory: ${AEGIS_ID_INTENT_DIRECTORY:/tmp/aegis-id-intents}
     redis:
       client: ${AEGIS_ID_REDIS_CLIENT:socket}
+      topology: ${AEGIS_ID_REDIS_TOPOLOGY:SINGLE}
       host: ${AEGIS_ID_REDIS_HOST:127.0.0.1}
       port: ${AEGIS_ID_REDIS_PORT:6379}
+      nodes: ${AEGIS_ID_REDIS_NODES:}
       password: ${AEGIS_ID_REDIS_PASSWORD:}
+      sentinel-master: ${AEGIS_ID_REDIS_SENTINEL_MASTER:}
+      sentinel-password: ${AEGIS_ID_REDIS_SENTINEL_PASSWORD:}
       database: ${AEGIS_ID_REDIS_DATABASE:0}
+      cluster-max-attempts: ${AEGIS_ID_REDIS_CLUSTER_MAX_ATTEMPTS:5}
       connect-timeout-millis: ${AEGIS_ID_REDIS_CONNECT_TIMEOUT_MILLIS:2000}
       read-timeout-millis: ${AEGIS_ID_REDIS_READ_TIMEOUT_MILLIS:2000}
     health:

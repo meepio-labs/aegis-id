@@ -4,6 +4,7 @@ import com.meepio.middleware.aegis.id.core.AegisIdException;
 import com.meepio.middleware.aegis.id.redis.RedisScriptExecutor;
 import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.sync.RedisCommands;
+import io.lettuce.core.api.sync.RedisScriptingCommands;
 import org.junit.Test;
 import org.mockito.AdditionalMatchers;
 
@@ -52,5 +53,24 @@ public class LettuceRedisScriptExecutorTest {
         } catch (AegisIdException expected) {
             assertEquals("redis keys and args must not be null", expected.getMessage());
         }
+    }
+
+    /**
+     * Cluster 命令对象同样实现 RedisScriptingCommands，执行器无需感知拓扑。
+     */
+    @Test
+    public void shouldAcceptClusterScriptingCommands() {
+        RedisScriptingCommands<String, String> commands =
+                mock(RedisScriptingCommands.class);
+        List<Object> expected = Arrays.asList("OK");
+
+        when(commands.eval(eq("script"), eq(ScriptOutputType.MULTI),
+                any(String[].class), any(String[].class))).thenReturn(expected);
+
+        List<?> actual = new LettuceRedisScriptExecutor(commands)
+                .eval("script", Arrays.asList("{order#3}:state"),
+                        Arrays.asList("order"));
+
+        assertSame(expected, actual);
     }
 }
