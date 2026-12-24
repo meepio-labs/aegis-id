@@ -459,6 +459,13 @@ public class LayeredAegisIdServiceTest {
         }
 
         @Override
+        public SlotState resumeSlotFromDbOnly(String sceneId, int slotId,
+                long expectedEpoch, long expectedRouteVersion,
+                String newRedisBucket, String operator, String reason) {
+            throw new UnsupportedOperationException("not used by this test");
+        }
+
+        @Override
         public void closeScene(String sceneId) {
             throw new UnsupportedOperationException("not used by this test");
         }

@@ -10,6 +10,7 @@ import com.meepio.middleware.aegis.id.admin.api.CreateSlotRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateApprovalRequest;
 import com.meepio.middleware.aegis.id.admin.api.FreezeSlotRequest;
 import com.meepio.middleware.aegis.id.admin.api.PromoteDbOnlyRequest;
+import com.meepio.middleware.aegis.id.admin.api.RecoverDbOnlyRequest;
 import com.meepio.middleware.aegis.id.admin.api.ReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.ResumeSlotRequest;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
@@ -743,6 +744,37 @@ public class AegisIdAdminControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.runtimeState").value("DB_ONLY"))
                 .andExpect(jsonPath("$.result.epoch").value(2))
+                .andExpect(jsonPath("$.result.authorizedEnd").value(100));
+    }
+
+    @Test
+    public void shouldRecoverDbOnlyWithApprovalAndNewRouteVersion() throws Exception {
+        prepareSceneSlotAndGrant("order", 3, "R-001", 100L);
+        service.freezeSlot("order", 3);
+        service.promoteEpochToDbOnly("order", 3, 1L, 100L,
+                "operator", "redis rollback");
+
+        RecoverDbOnlyRequest request = new RecoverDbOnlyRequest();
+        request.setExpectedEpoch(2L);
+        request.setExpectedRouteVersion(2L);
+        request.setNewRedisBucket("aegis:order:3:v2");
+        request.setRedisReady(true);
+        request.setOldEntryStopped(true);
+        request.setApproved(true);
+        request.setConfirmText("RECOVER_DB_ONLY");
+        request.setOperator("operator");
+        request.setReason("redis rebuilt and verified");
+        request.setApprovalId(
+                approvedApprovalId("RECOVER_DB_ONLY", "order", 3));
+
+        mockMvc.perform(post("/api/slots/order/3/recover-db-only")
+                        .header(AegisIdAdminController.TOKEN_HEADER, TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.runtimeState").value("NORMAL"))
+                .andExpect(jsonPath("$.result.epoch").value(2))
+                .andExpect(jsonPath("$.result.routeVersion").value(3))
                 .andExpect(jsonPath("$.result.authorizedEnd").value(100));
     }
 

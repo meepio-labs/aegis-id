@@ -149,6 +149,16 @@ public final class FaultInjectionAuthority implements AegisIdAuthority {
     }
 
     @Override
+    public SlotState resumeSlotFromDbOnly(String sceneId, int slotId,
+                                          long expectedEpoch,
+                                          long expectedRouteVersion,
+                                          String newRedisBucket,
+                                          String operator, String reason) {
+        return delegate.resumeSlotFromDbOnly(sceneId, slotId, expectedEpoch,
+                expectedRouteVersion, newRedisBucket, operator, reason);
+    }
+
+    @Override
     public void closeScene(String sceneId) {
         delegate.closeScene(sceneId);
     }

@@ -299,6 +299,57 @@ public class MyBatisAegisIdAuthorityTest {
     }
 
     @Test
+    public void shouldRecoverDbOnlyWithoutReusingDbOnlyRanges() {
+        authority.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "app");
+        authority.createSlot("order", 3, 1L, 1L, "owner");
+        authority.authorize("order", 3, "R-001", 1000L, "owner", "fp-001");
+        authority.freezeSlot("order", 3);
+        authority.promoteEpochToDbOnly("order", 3, 1L, 1000L,
+                "operator", "redis rollback");
+
+        // 模拟 DB_ONLY 兜底期间领取的小批：range 是 CONSUMING。
+        authority.authorize("order", 3, "DBONLY-R-002", 100L,
+                "owner", "fp-002");
+        authority.markRangeConsuming("DBONLY-R-002");
+
+        SlotState recovered = authority.resumeSlotFromDbOnly(
+                "order", 3, 2L, 2L, "aegis:order:3:v2",
+                "operator", "redis rebuilt");
+
+        assertEquals(2L, recovered.getEpoch());
+        assertEquals(3L, recovered.getRouteVersion());
+        assertEquals(1100L, recovered.getAuthorizedEnd());
+        assertEquals(SlotRuntimeState.NORMAL, recovered.getRuntimeState());
+        assertEquals(RangeGrantStatus.ABANDONED,
+                authority.getRangeGrant("DBONLY-R-002").getStatus());
+
+        RangeGrant next = authority.authorize("order", 3, "R-003", 100L,
+                "owner", "fp-003");
+        assertEquals(2L, next.getEpoch());
+        assertEquals(1100L, next.getStart());
+        assertEquals(1200L, next.getEnd());
+    }
+
+    @Test
+    public void shouldRejectStaleDbOnlyRecoveryIdentity() {
+        authority.createScene("order", IdMode.UNIQUE_TREND,
+                IdLayout.V1_SLOT8_SEQ55, 0L, "app");
+        authority.createSlot("order", 3, 1L, 1L, "owner");
+        authority.freezeSlot("order", 3);
+        authority.promoteEpochToDbOnly("order", 3, 1L, 1000L,
+                "operator", "redis rollback");
+
+        try {
+            authority.resumeSlotFromDbOnly("order", 3, 2L, 1L,
+                    "aegis:order:3:v2", "operator", "stale route");
+            fail("stale routeVersion should be rejected");
+        } catch (AegisIdException expected) {
+            // routeVersion 是恢复 CAS 的组成部分，旧请求不能重复恢复。
+        }
+    }
+
+    @Test
     public void shouldListGrantsAndObservations() {
         authority.createScene("order", IdMode.UNIQUE_TREND,
                 IdLayout.V1_SLOT8_SEQ55, 0L, "app");

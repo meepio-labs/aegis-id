@@ -34,6 +34,14 @@ public enum AdminPermission {
     SLOT_PROMOTE_DB_ONLY,
 
     /**
+     * 从 DB_ONLY 受控恢复 NORMAL。
+     *
+     * <p>该动作会发布新路由并废弃当前 DB_ONLY 小批，未消费尾部永久跳号；
+     * 必须与普通 SLOT_RESUME 分离，避免把冻结槽恢复误用于故障代次恢复。</p>
+     */
+    SLOT_RECOVER_DB_ONLY,
+
+    /**
      * 编排槽入口隔离与 DB_ONLY 切换会话。
      *
      * <p>该权限覆盖冻结、隔离登记、前沿收集、提升和取消。它与直接提升

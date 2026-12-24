@@ -511,6 +511,116 @@ public final class MyBatisAegisIdAuthority implements AegisIdAuthority {
         });
     }
 
+    /**
+     * 将 DB_ONLY 槽受控恢复到 NORMAL。
+     *
+     * <p>核心流程：</p>
+     * <ol>
+     *   <li>锁定场景与槽，并确认 ACTIVE 的 UNIQUE_TREND 契约；</li>
+     *   <li>校验当前状态必须是 DB_ONLY，expectedEpoch / expectedRouteVersion
+     *       必须精确匹配；</li>
+     *   <li>CAS 提升 routeVersion，但不提升 epoch，也不修改 authorized_end；</li>
+     *   <li>关闭旧 DB_ONLY 路由并发布新的 ACTIVE Redis 路由；</li>
+     *   <li>废弃当前代次仍活跃的 DB_ONLY 小批授权，未消费尾部永久跳号；</li>
+     *   <li>写控制审计并回读新槽状态。</li>
+     * </ol>
+     *
+     * <p>调用方必须先确认新的 Redis bucket 已经重建且旧 DB_ONLY 补段入口
+     * 停止。DB 无法验证网络隔离，只能通过 routeVersion fencing 阻止晚到的
+     * 旧路由请求继续扩大边界。</p>
+     */
+    @Override
+    public SlotState resumeSlotFromDbOnly(final String sceneId,
+                                          final int slotId,
+                                          final long expectedEpoch,
+                                          final long expectedRouteVersion,
+                                          final String newRedisBucket,
+                                          final String operator,
+                                          final String reason) {
+        if (operator == null || operator.trim().isEmpty()) {
+            throw new AegisIdException("operator must not be empty");
+        }
+        if (newRedisBucket == null || newRedisBucket.trim().isEmpty()) {
+            throw new AegisIdException("new redis bucket must not be empty");
+        }
+        return transactionTemplate.execute(new TransactionCallback<SlotState>() {
+            @Override
+            public SlotState doInTransaction(TransactionStatus status) {
+                // Step 1：锁定场景和槽，避免恢复与关闭、授权或再次切换并发。
+                Scene scene = lockScene(sceneId);
+                requireUniqueTrendScene(scene, "resumeSlotFromDbOnly");
+                SlotState slot = lockSlot(sceneId, slotId);
+                if (scene.getStatus() != SceneStatus.ACTIVE) {
+                    throw new AegisIdException("scene is not active: " + sceneId);
+                }
+
+                // Step 2：只允许 DB_ONLY 恢复。普通 FROZEN 必须走 resumeSlot，
+                // 因为它没有 DB_ONLY 小批废弃和新路由发布语义。
+                if (slot.getRuntimeState() != SlotRuntimeState.DB_ONLY) {
+                    throw new AegisIdException(
+                            "slot must be DB_ONLY before recovery: "
+                                    + slot.getRuntimeState());
+                }
+                if (slot.getEpoch() != expectedEpoch
+                        || slot.getRouteVersion() != expectedRouteVersion) {
+                    throw new AegisIdException(
+                            "stale db-only recovery identity: expectedEpoch="
+                                    + expectedEpoch + ", actualEpoch="
+                                    + slot.getEpoch() + ", expectedRouteVersion="
+                                    + expectedRouteVersion + ", actualRouteVersion="
+                                    + slot.getRouteVersion());
+                }
+
+                Date now = now();
+                long newRouteVersion = slot.getRouteVersion() + 1L;
+
+                // Step 3：核心 CAS。恢复只推进 routeVersion 和运行状态，
+                // 不推进 authorized_end，避免把“恢复”误实现成安全前沿偏移。
+                int updated = slotStateMapper().resumeSlotFromDbOnly(
+                        sceneId, slotId, slot.getEpoch(),
+                        slot.getRouteVersion(), newRouteVersion,
+                        SlotRuntimeState.NORMAL.name(), slot.getVersion(), now);
+                if (updated != 1) {
+                    throw new AegisIdException(
+                            "slot state changed during db-only recovery");
+                }
+
+                // Step 4：确保 DB_ONLY 路由保持 CLOSED。正常提升时它已经是
+                // CLOSED；这里幂等执行，防止历史数据或人工操作留下 ACTIVE。
+                routeMapper().closeRoute(sceneId, slotId,
+                        slot.getRouteVersion(), slot.getEpoch());
+
+                // Step 5：发布新 routeVersion 的 ACTIVE 路由。后续 Redis 安装
+                // 必须携带新版本；旧 DB_ONLY 请求会被身份校验拒绝。
+                RouteEntity normalRoute = new RouteEntity();
+                normalRoute.setSceneId(sceneId);
+                normalRoute.setSlotId(slotId);
+                normalRoute.setRouteVersion(newRouteVersion);
+                normalRoute.setEpoch(slot.getEpoch());
+                normalRoute.setRedisBucket(newRedisBucket.trim());
+                normalRoute.setStatus("ACTIVE");
+                normalRoute.setPublishedAt(now);
+                routeMapper().insert(normalRoute);
+
+                // Step 6：当前代次的 DB_ONLY 小批全部废弃。JVM 已拿到的本地
+                // 存量可以继续消费，但这些 range 不能再被安装到新 Redis；
+                // 未消费尾部永久跳号。
+                rangeGrantMapper().abandonRangesForEpoch(
+                        sceneId, slotId, slot.getEpoch(), now);
+
+                // Step 7：审计与状态变化同事务提交。
+                insertControl(UUID.randomUUID().toString(), sceneId, slotId,
+                        "RESUME_SLOT_FROM_DB_ONLY", slot.getEpoch(),
+                        slot.getEpoch(), operator, "SUCCESS",
+                        "bucket=" + newRedisBucket.trim() + ",reason=" + reason);
+
+                // Step 8：回读权威状态，供控制面确认恢复结果。
+                return toSlot(slotStateMapper().selectBySceneAndSlot(
+                        sceneId, slotId));
+            }
+        });
+    }
+
     /** 关闭场景。关闭后禁止创建槽和授权，历史 ID 仍可审计。 */
     @Override
     public void closeScene(final String sceneId) {

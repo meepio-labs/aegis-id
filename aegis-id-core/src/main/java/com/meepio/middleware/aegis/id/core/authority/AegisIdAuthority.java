@@ -40,6 +40,19 @@ public interface AegisIdAuthority {
     void resumeSlot(String sceneId, int slotId);
 
     /**
+     * 将 DB_ONLY 槽受控恢复到 NORMAL。
+     *
+     * <p>该方法不是普通 resume：它必须校验 DB_ONLY 代次和 routeVersion，
+     * 在同一事务内废弃当前代次仍活跃的 DB_ONLY 小批授权，发布新的 ACTIVE
+     * Redis 路由，并把槽状态切回 NORMAL。恢复不提升 epoch、不回收尾部、
+     * 不降低 authorized_end；新的 NORMAL 授权必须从当前权威边界之后开始。</p>
+     */
+    SlotState resumeSlotFromDbOnly(String sceneId, int slotId,
+                                   long expectedEpoch, long expectedRouteVersion,
+                                   String newRedisBucket, String operator,
+                                   String reason);
+
+    /**
      * 将槽提升到新的发号代次，并进入受控 DB_ONLY 模式。
      *
      * <p>这是 Redis 故障恢复的控制面动作，不属于运行时热路径。调用方必须先

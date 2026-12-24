@@ -12,6 +12,7 @@ import com.meepio.middleware.aegis.id.admin.api.CreateSceneRequest;
 import com.meepio.middleware.aegis.id.admin.api.CreateSlotRequest;
 import com.meepio.middleware.aegis.id.admin.api.FreezeSlotRequest;
 import com.meepio.middleware.aegis.id.admin.api.PromoteDbOnlyRequest;
+import com.meepio.middleware.aegis.id.admin.api.RecoverDbOnlyRequest;
 import com.meepio.middleware.aegis.id.admin.api.ReconcileRequest;
 import com.meepio.middleware.aegis.id.admin.api.ResumeSlotRequest;
 import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
@@ -722,6 +723,42 @@ public final class AegisIdAdminController {
                         return service.promoteEpochToDbOnly(sceneId, slotId,
                                 request.getExpectedEpoch(),
                                 request.getSafeAuthorizedEnd(),
+                                principal.getUserId(), request.getReason());
+                    }
+                });
+    }
+
+    /**
+     * 从 DB_ONLY 受控恢复 NORMAL。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>要求新 Redis bucket 可用且旧 DB_ONLY 入口停止；</li>
+     *   <li>消费 RECOVER_DB_ONLY 审批单；</li>
+     *   <li>以 epoch + routeVersion 做 CAS；</li>
+     *   <li>废弃当前 DB_ONLY 小批，发布新 routeVersion；</li>
+     *   <li>返回 NORMAL 状态，授权边界不回退、不偏移。</li>
+     * </ol>
+     */
+    @PostMapping("/slots/{sceneId}/{slotId}/recover-db-only")
+    public AdminOperationResponse<SlotState> recoverDbOnly(
+            @PathVariable String sceneId,
+            @PathVariable int slotId,
+            @RequestHeader(value = TOKEN_HEADER, required = false) String token,
+            @RequestBody RecoverDbOnlyRequest request) {
+        AdminPrincipal principal = requireWriteAccess(token,
+                AdminPermission.SLOT_RECOVER_DB_ONLY, sceneId, slotId, request);
+        request.validate();
+        return execute("RECOVER_DB_ONLY", sceneId, slotId, request, principal,
+                new AdminAction<SlotState>() {
+                    @Override
+                    public SlotState run() {
+                        consumeApproval(request.getApprovalId(),
+                                "RECOVER_DB_ONLY", sceneId, slotId, principal);
+                        return service.resumeSlotFromDbOnly(sceneId, slotId,
+                                request.getExpectedEpoch(),
+                                request.getExpectedRouteVersion(),
+                                request.getNewRedisBucket(),
                                 principal.getUserId(), request.getReason());
                     }
                 });

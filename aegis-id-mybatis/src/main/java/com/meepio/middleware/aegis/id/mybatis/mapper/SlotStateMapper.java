@@ -108,4 +108,27 @@ public interface SlotStateMapper {
                              @Param("newRuntimeState") String newRuntimeState,
                              @Param("version") long version,
                              @Param("updatedAt") Date updatedAt);
+
+    /**
+     * DB_ONLY 恢复专用 CAS：同一 epoch 下推进 routeVersion 并切回 NORMAL。
+     *
+     * <p>恢复不提升 epoch，因为 DB_ONLY 代次的权威边界已经足够表达号码
+     * 空间；但必须提升 routeVersion，防止旧 DB_ONLY 补段请求携带旧路由
+     * 版本重新被 Redis 接受。WHERE 条件包含 epoch、routeVersion、DB_ONLY
+     * 状态和乐观锁版本，任一不匹配都返回 0。</p>
+     */
+    @Update("UPDATE id_slot_state SET route_version = #{newRouteVersion}, "
+            + "runtime_state = #{newRuntimeState}, version = version + 1, "
+            + "updated_at = #{updatedAt} WHERE scene_id = #{sceneId} "
+            + "AND slot_id = #{slotId} AND epoch = #{expectedEpoch} "
+            + "AND route_version = #{expectedRouteVersion} "
+            + "AND runtime_state = 'DB_ONLY' AND version = #{version}")
+    int resumeSlotFromDbOnly(@Param("sceneId") String sceneId,
+                             @Param("slotId") int slotId,
+                             @Param("expectedEpoch") long expectedEpoch,
+                             @Param("expectedRouteVersion") long expectedRouteVersion,
+                             @Param("newRouteVersion") long newRouteVersion,
+                             @Param("newRuntimeState") String newRuntimeState,
+                             @Param("version") long version,
+                             @Param("updatedAt") Date updatedAt);
 }

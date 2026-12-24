@@ -63,6 +63,18 @@
   - 批量废弃旧代次未终态授权，未消费尾部永久跳号；
   - 写入操作者、期望代次、实际代次和故障原因。
 - epoch 提升后，旧代 `range_id` 重放会返回 stale epoch，不能重新进入可安装状态。
+- `resumeSlotFromDbOnly` 受控恢复原语：
+  - 只允许当前 runtime state 为 `DB_ONLY` 的槽发起；
+  - `expectedEpoch` 与 `expectedRouteVersion` 必须精确匹配 DB 权威状态，
+    陈旧请求会被 CAS 拒绝；
+  - 恢复不提升 epoch，也不回退或扩张 `authorized_end`；
+  - 同事务将 `routeVersion` 加一，槽状态回到 `NORMAL`；
+  - 关闭旧 DB_ONLY 路由，并写入携带新 Redis bucket 的 `ACTIVE` 路由；
+  - 当前 epoch 下仍处于活动状态的 range 授权全部标记 `ABANDONED`，
+    未消费尾部按永久跳号处理；
+  - 已拆到 JVM 本地的存量仍可继续消费，但不能再安装回 Redis；
+  - 恢复后的新 NORMAL 授权从当前 `authorized_end` 之后继续；
+  - 写入 `RESUME_SLOT_FROM_DB_ONLY` 控制操作审计。
 
 ### Redis 拆段
 
@@ -373,6 +385,12 @@
 - DB_ONLY 提升要求 `entryIsolated=true`、`approved=true`、
   `PROMOTE_DB_ONLY`、`expectedEpoch`、`safeAuthorizedEnd` 和已通过的
   `approvalId`。
+- DB_ONLY 恢复要求 `redisReady=true`、`oldEntryStopped=true`、
+  `approved=true`、确认文本 `RECOVER_DB_ONLY`、`expectedEpoch`、
+  `expectedRouteVersion`、`newRedisBucket` 和已通过的
+  `RECOVER_DB_ONLY` 审批单一次性消费。
+- `POST /api/slots/{sceneId}/{slotId}/recover-db-only` 会调用
+  `resumeSlotFromDbOnly`，并要求独立 `SLOT_RECOVER_DB_ONLY` 权限。
 - 管理后台测试覆盖认证、403 授权拒绝、可信审计、审批双人复核、审批复用
   冲突、确认协议、404、409、对账行为、持久化审计快照、审批持久化和
   CSV 导出。
@@ -529,16 +547,24 @@ public interface RedisScriptExecutor {
 ### epoch 与 DB_ONLY 编排边界
 
 冻结 → 隔离旧入口 → 收集前沿 → 提升代次的控制面状态机已实现，并已
-持久化到 `id_slot_failover_session`。但以下能力仍未实现：
+持久化到 `id_slot_failover_session`。DB_ONLY → NORMAL 也已提供独立的
+受控恢复原语和管理 API。但以下能力仍未实现：
 
 - 统一代理 / 路由开关层面的真实旧连接隔离适配器；
 - 旧 owner 在网络层的批量拒绝与下线确认；
-- 从 DB_ONLY 恢复到 NORMAL 的受控流程；
-- 管理后台 UI 的分步向导与会话时间线展示。
+- 与 `SlotFailoverService` 同级的 DB_ONLY 恢复编排会话，包括前置检查、
+  Redis 连通性验证、物理旧入口隔离证据和时间线留痕；
+- 管理后台 UI 的分步向导与会话时间线展示；
+- DB_ONLY 恢复前对新 Redis bucket 的自动健康探测与路由发布校验。
 
 注意：`promoteEpochToDbOnly` 只推进 DB 权威状态和路由审计记录。编排层
 必须通过 `SlotEntryIsolationManager` 取得并验证可审计的物理隔离证据，
 不能把请求体声明或人工确认默认当作旧入口已经关闭。
+
+同理，`resumeSlotFromDbOnly` 只保证 DB 权威状态和路由记录的正确转换。
+`redisReady` 与 `oldEntryStopped` 是操作前置条件，不等于平台已经物理验证
+新 Redis 可用、旧 DB_ONLY 入口已关闭。生产操作必须通过统一代理、路由开关
+或基础设施控制适配器取得可审计证据后再执行恢复。
 
 ### 对账与观测
 
@@ -599,7 +625,7 @@ public interface RedisScriptExecutor {
 
 1. 为 Jedis / Lettuce / Redisson 适配器补充真实 Redis 压测和代理拓扑支持。
 2. 用真实 Redis Cluster / Sentinel 验证 Lua 脚本、hash tag、拓扑重定向和主从切换。
-3. 接入真实入口隔离适配器，并完成从 DB_ONLY 恢复 NORMAL 的受控流程。
+3. 接入真实入口隔离适配器，并完成 DB_ONLY 恢复 NORMAL 的完整编排与演练。
 4. 实现管理后台 UI 和生产级重复、跳号、停滞、恢复延迟报表。
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。

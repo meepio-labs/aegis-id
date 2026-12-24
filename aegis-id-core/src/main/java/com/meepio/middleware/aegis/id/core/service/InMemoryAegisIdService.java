@@ -309,6 +309,60 @@ public final class InMemoryAegisIdService implements AegisIdService, AegisIdAuth
         return promoted;
     }
 
+    /**
+     * 内存版 DB_ONLY 受控恢复，用于本地开发和管理 API 测试。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>校验槽必须是 DB_ONLY，且 epoch / routeVersion 精确匹配；</li>
+     *   <li>废弃当前代次仍活跃的 DB_ONLY 小批授权，未消费尾部永久跳号；</li>
+     *   <li>只提升 routeVersion，不提升 epoch、不回退 authorizedEnd；</li>
+     *   <li>槽回到 NORMAL，后续新授权从当前权威边界之后开始。</li>
+     * </ol>
+     */
+    @Override
+    public synchronized SlotState resumeSlotFromDbOnly(
+            String sceneId, int slotId, long expectedEpoch,
+            long expectedRouteVersion, String newRedisBucket,
+            String operator, String reason) {
+        requireScene(sceneId);
+        SlotState slot = requireSlot(sceneId, slotId);
+        if (slot.getRuntimeState() != SlotRuntimeState.DB_ONLY) {
+            throw new AegisIdException(
+                    "slot must be DB_ONLY before recovery: "
+                            + slot.getRuntimeState());
+        }
+        if (slot.getEpoch() != expectedEpoch
+                || slot.getRouteVersion() != expectedRouteVersion) {
+            throw new AegisIdException("stale db-only recovery identity");
+        }
+        if (newRedisBucket == null || newRedisBucket.trim().isEmpty()) {
+            throw new AegisIdException("new redis bucket must not be empty");
+        }
+
+        for (Map.Entry<String, RangeGrant> entry : grants.entrySet()) {
+            RangeGrant grant = entry.getValue();
+            if (sceneId.equals(grant.getSceneId())
+                    && grant.getSlotId() == slotId
+                    && grant.getEpoch() == slot.getEpoch()
+                    && grant.getStatus() != RangeGrantStatus.ABANDONED
+                    && grant.getStatus() != RangeGrantStatus.CLOSED) {
+                entry.setValue(new RangeGrant(grant.getRangeId(),
+                        grant.getSceneId(), grant.getSlotId(), grant.getEpoch(),
+                        grant.getStart(), grant.getEnd(), grant.getOwner(),
+                        grant.getRequestFingerprint(),
+                        RangeGrantStatus.ABANDONED));
+            }
+        }
+
+        SlotState recovered = new SlotState(sceneId, slotId, slot.getEpoch(),
+                slot.getRouteVersion() + 1L, SlotRuntimeState.NORMAL,
+                slot.getCurrentSeq(), slot.getAuthorizedEnd(), slot.getOwner(),
+                slot.getVersion() + 1L);
+        slots.put(slotKey(sceneId, slotId), recovered);
+        return recovered;
+    }
+
     @Override
     public synchronized void closeScene(String sceneId) {
         Scene scene = requireScene(sceneId);
