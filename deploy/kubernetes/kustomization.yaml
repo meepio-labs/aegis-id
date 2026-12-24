@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Secret 不进入默认 kustomization，避免占位模板被误部署。
+# 生产请先执行 secret.example.yaml 中的 create secret 命令。
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - service.yaml
+  - deployment.yaml
+  - poddisruptionbudget.yaml

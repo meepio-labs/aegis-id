@@ -1,2 +1,4 @@
 org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
-com.meepio.middleware.aegis.id.server.boot.AegisIdServerAutoConfiguration
+com.meepio.middleware.aegis.id.server.boot.AegisIdServerAutoConfiguration,\
+com.meepio.middleware.aegis.id.server.boot.AegisIdServerDataSourceAutoConfiguration,\
+com.meepio.middleware.aegis.id.server.boot.AegisIdServerMyBatisAutoConfiguration

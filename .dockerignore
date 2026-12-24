@@ -1,0 +1,11 @@
+.git
+.idea
+*.iml
+target
+target-boot-3
+target-boot-4
+*/target
+*/target-boot-3
+*/target-boot-4
+docs/assets
+*.log

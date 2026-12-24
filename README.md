@@ -43,7 +43,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | `aegis-id-spring` | 纯 Spring 装配 |
 | `aegis-id-spring-boot-starter` | Spring Boot 2 / 3 / 4 自动装配 |
 | `aegis-id-registry-api` | 注册中心中性 SPI：实例模型、注册客户端、端点选择器和内存 / 轮询实现 |
-| `aegis-id-server` | 最小 REMOTE HTTP 数据面服务，可复用 starter 并注册到自定义注册中心 |
+| `aegis-id-server` | 可独立部署的 REMOTE HTTP 数据面服务，内置 JDBC / MyBatis / Jedis 装配与 K8s 探针端点，并支持注册到自定义注册中心 |
 | `aegis-id-client` | REMOTE 业务客户端 SDK：服务发现选点、HTTP 传输、严格响应解析和安全重试 |
 | `aegis-id-grpc` | 可选 gRPC 数据面：独立 proto、服务端自动装配、客户端自动装配与协议测试 |
 | `aegis-id-admin` | 最小管理控制面 HTTP API：场景 / 槽查询、严格连号状态查询、冻结 / 恢复、DB_ONLY 提升、只读对账、业务 ID 抽样对账、CRITICAL 定时对账自动冻结、P0 事件中心、持久化操作审计和审计导出 |
@@ -55,7 +55,7 @@ Aegis ID 是基于 Leaf-segment 号段思想的自研分布式发号器工程基
 | --- | --- |
 | Java 8 | 编译目标为 `release=8` |
 | Spring Framework 5 / 6 / 7 | 已通过当前测试矩阵 |
-| Spring Boot 2.7.18 | 已通过自动装配测试 |
+| Spring Boot 2.7.18 | 已通过全量测试矩阵 |
 | Spring Boot 3.5.16 | 已通过全量测试矩阵 |
 | Spring Boot 4.2.1 | 已通过全量测试矩阵 |
 
@@ -70,6 +70,22 @@ mvn -Pboot-4 test
 
 注意：SDK 自身始终按 Java 8 class 文件输出；Boot 3 / Boot 4 应用进程仍需满足
 对应 Spring Boot 版本的最低 Java 运行时要求。
+
+## 生产部署
+
+数据面提供默认 Java 8 Docker 镜像、K8s Deployment / Service / ConfigMap /
+PDB、内置 startup / liveness / readiness 探针端点、graceful shutdown 与排水
+配置：
+
+```bash
+docker build -t ghcr.io/meepio-labs/aegis-id:0.1.0 .
+kubectl apply -k deploy/kubernetes
+```
+
+生产必须将 `AEGIS_ID_BACKEND` 覆盖为 `MYBATIS_REDIS`，并通过 Secret 注入
+MySQL、Redis 和数据面 Token。liveness 只反映进程状态，readiness 才叠加
+Aegis ID 依赖只读探测，避免 DB / Redis 抖动触发重启风暴。完整边界见
+[生产部署指南](docs/08-production-deployment.md)。
 
 ## 协议级故障演练
 
@@ -753,7 +769,7 @@ mvn -o test
 - redis-redisson：4 个自动装配与执行器测试
 - spring-boot-starter：9 个自动装配测试（含 DB 对账存储、自定义存储覆盖和全量对账监听器组合）
 - registry-api：8 个注册中心 SPI 测试
-- server：8 个 REMOTE 数据面 / 注册生命周期测试
+- server：17 个 REMOTE 数据面 / 注册生命周期 / 数据源装配 / MyBatis 装配 / K8s 探针测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
 - admin：101 个管理控制面测试（含业务抽样对账、持久化审计、CSV 导出、CRITICAL 自动冻结和事件中心）
@@ -770,6 +786,7 @@ mvn -o test
 - [实现状态](docs/05-implementation-status.md)
 - [服务形态与注册中心适配设计](docs/06-service-form-and-registry-adaptation.md)
 - [协议级故障演练](docs/07-fault-injection-drills.md)
+- [生产部署指南](docs/08-production-deployment.md)
 
 ## 当前边界
 

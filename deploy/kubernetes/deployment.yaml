@@ -1,0 +1,113 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aegis-id-server
+  namespace: aegis-id
+  labels:
+    app.kubernetes.io/name: aegis-id
+    app.kubernetes.io/component: data-plane
+    app.kubernetes.io/part-of: middleware
+spec:
+  # 数据面至少双实例；PDB 保证滚动发布和节点维护时保留可用副本。
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # 不允许同时出现缺口；新副本 readiness 通过后才替换旧副本。
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aegis-id
+      app.kubernetes.io/component: data-plane
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aegis-id
+        app.kubernetes.io/component: data-plane
+        app.kubernetes.io/part-of: middleware
+    spec:
+      serviceAccountName: aegis-id-server
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: aegis-id-server
+          image: ghcr.io/meepio-labs/aegis-id:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: aegis-id-config
+            - secretRef:
+                name: aegis-id-secret
+          env:
+            # Pod IP 供注册中心元数据使用；未开启注册时无副作用。
+            - name: AEGIS_ID_REGISTRY_HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          startupProbe:
+            # startup 只看 liveness 状态，避免慢启动 DB 连接被误杀。
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 30
+          livenessProbe:
+            # liveness 不包含 DB / Redis；依赖异常通过 readiness 摘流量。
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            initialDelaySeconds: 0
+            periodSeconds: 10
+            timeoutSeconds: 1
+            failureThreshold: 3
+          readinessProbe:
+            # readiness 包含 aegisId 只读探测，DB / Redis 异常时摘除该实例。
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              # 等待 endpoint 摘流，再进入 SIGTERM 和 Spring graceful shutdown。
+              exec:
+                command: ["/bin/sh", "-c", "sleep 10"]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # intent 文件必须在重启后仍可恢复，不能放在只读容器层。
+            - name: intents
+              mountPath: /var/lib/aegis-id/intents
+            # 只读根文件系统下的临时目录。
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: intents
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
