@@ -314,6 +314,7 @@
     <button data-view="approvals">审批</button>
     <button data-view="failover">DB_ONLY 切换</button>
     <button data-view="recovery">DB_ONLY 恢复</button>
+    <button data-view="observation">生产报表</button>
     <button data-view="audit">审计</button>
     <button data-view="api">API 调试</button>
 </nav>
@@ -550,6 +551,54 @@
                     <button data-recovery-action="cancel" class="secondary">取消</button>
                 </div>
                 <div id="recovery-action-result" class="result"></div>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-observation">
+        <div class="grid">
+            <div class="card wide">
+                <h2>生产观测报表</h2>
+                <p>聚合重复 / 疑似重复、永久跳号估算、槽位停滞、恢复耗时和容量水位。报表只读，不会修改任何发号状态；证据源缺失时必须先看 historyAvailable，不能把空列表解释为健康。</p>
+                <div class="fields">
+                    <div class="field">
+                        <label>sceneId（留空表示全部场景）</label>
+                        <input id="observation-scene" placeholder="order">
+                    </div>
+                    <div class="field">
+                        <label>limit（1～1000）</label>
+                        <input id="observation-limit" type="number" min="1" max="1000" value="100">
+                    </div>
+                </div>
+                <div class="actions">
+                    <button id="load-observation">生成报表</button>
+                </div>
+                <div id="observation-summary-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>重复与疑似重复</h2>
+                <p>confirmed=true 才是已确认重复；Redis 回退类错误只代表风险，仍需结合事件和权威状态判断。</p>
+                <div id="observation-duplicates-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>永久跳号估算</h2>
+                <p>来自 DB_ONLY 提升记录。数值是安全上界，不是实际未发号数量；不确定尾部永不回收。</p>
+                <div id="observation-skips-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>槽位停滞</h2>
+                <p>覆盖非 NORMAL 状态、无对账记录、对账失败和对账超期四类证据；CLOSED 场景不参与新鲜度检查。</p>
+                <div id="observation-stalls-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>恢复耗时</h2>
+                <p>非终态显示 elapsed，终态显示 latency；只有 RECOVERED 计入成功恢复，CANCELED / FAILED 保留处置证据。</p>
+                <div id="observation-recoveries-result" class="result"></div>
+            </div>
+            <div class="card">
+                <h2>槽容量水位</h2>
+                <p>容量按“预占即消耗”计算。WARNING 应规划扩容，CRITICAL 必须立即处理，localSeq 永不回绕。</p>
+                <div id="observation-capacities-result" class="result"></div>
             </div>
         </div>
     </section>
@@ -967,6 +1016,42 @@
             });
         }
 
+        function loadObservation() {
+            var scene = value('observation-scene');
+            var limitText = value('observation-limit');
+            var limit = limitText === '' ? 100 : Number(limitText);
+            if (isNaN(limit) || limit < 1 || limit > 1000) {
+                throw new Error('limit 必须在 1～1000 之间');
+            }
+            var path = '/api/observation/report?limit=' + limit;
+            if (scene !== '') {
+                path += '&sceneId=' + encodeURIComponent(scene);
+            }
+            run('observation-summary-result', function () {
+                return request('GET', path).then(function (report) {
+                    render('observation-duplicates-result', report.duplicates);
+                    render('observation-skips-result', report.skips);
+                    render('observation-stalls-result', report.stalls);
+                    render('observation-recoveries-result', report.recoveries);
+                    render('observation-capacities-result', report.capacities);
+                    return {
+                        generatedAtMillis: report.generatedAtMillis,
+                        sceneId: report.sceneId === null ? 'ALL' : report.sceneId,
+                        historyLimit: report.historyLimit,
+                        sceneCount: report.sceneCount,
+                        slotCount: report.slotCount,
+                        reconciliationHistoryAvailable:
+                            report.reconciliationHistoryAvailable,
+                        failoverHistoryAvailable:
+                            report.failoverHistoryAvailable,
+                        recoveryHistoryAvailable:
+                            report.recoveryHistoryAvailable,
+                        summary: report.summary
+                    };
+                });
+            });
+        }
+
         function loadAudits() {
             run('audits-result', function () {
                 return request('GET', '/api/audits/operations?limit=100');
@@ -1080,6 +1165,7 @@
                     recoveryAction(event.currentTarget.getAttribute('data-recovery-action'));
                 });
             }
+            $('load-observation').addEventListener('click', loadObservation);
             $('load-audits').addEventListener('click', loadAudits);
             $('export-audits').addEventListener('click', exportAudits);
             $('run-api').addEventListener('click', runApi);

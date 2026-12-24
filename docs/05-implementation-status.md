@@ -302,7 +302,7 @@
 - 内置单页 Web UI：
   - 管理控制面开启后访问 `/console`；
   - 覆盖场景 / 槽位查询、手动对账、事件处置、审批流、DB_ONLY 切换 /
-    恢复会话、审计查询和 API 调试；
+    恢复会话、生产观测报表、审计查询和 API 调试；
   - 页面本身不保存权威状态，所有请求仍由服务端 API 认证和授权；
   - 管理凭据仅保存在浏览器 `sessionStorage`，关闭标签页后失效；
   - `aegis.id.admin.ui.enabled=false` 可只保留 API 形态。
@@ -312,7 +312,8 @@
   - TOKEN 模式内置静态 Token 管理器；
   - EXTERNAL 模式要求宿主提供自定义 SSO / RBAC 适配，缺失时启动失败。
 - 内置 `VIEWER / ONCALL / OPERATOR / ADMIN / AUDITOR` 角色和
-  `AdminPermission` 能力权限，覆盖场景、槽、range、alloc、审批、对账和审计。
+  `AdminPermission` 能力权限，覆盖场景、槽、range、alloc、审批、对账、
+  生产报表和审计。
 - 查询场景、槽、range 授权、alloc 观测和操作审计。
 - 场景分页查询，支持 `mode / status / ownerApp` 过滤。
 - 查询场景下全部槽，按 `slotId` 升序返回。
@@ -337,6 +338,23 @@
   未提供 reconciler 时返回 503。
 - 查询最近对账执行记录，支持 `limit / sceneId / slotId / status` 过滤。
 - 按 `reportId` 查询单次执行记录和差异明细。
+- 生产观测报表 `GET /api/observation/report`：
+  - 支持 `sceneId` 过滤与 `limit` 历史条数，默认 100、范围 1～1000；
+  - 输出重复、跳号、停滞、恢复延迟和容量五类 finding；
+  - 重复视图区分“已确认重复”与 Redis 回退 / alloc 不一致造成的“疑似风险”，
+    不把风险观测自动升级为已确认事实；
+  - 跳号视图只从 `PROMOTED` 故障切换会话估算
+    `safeAuthorizedEnd - dbAuthorizedEnd`，代表永久废弃尾部；
+  - 停滞视图区分对账历史缺失、最近执行失败和超过
+    `aegis.id.admin.observation.stall-warning-after-millis` 的过期记录，
+    CLOSED 场景不做 freshness 检查；
+  - 恢复延迟视图统计 DB_ONLY 恢复会话的执行中、成功、取消、失败与耗时；
+  - 容量视图按“预占即消耗”计算
+    `max(initialLocalSeq, currentSeq, authorizedEnd) / (maxSequence + 1)`，
+    达到配置阈值输出 WARNING / CRITICAL，超容量强制 CRITICAL；
+  - 对账、故障切换和恢复会话存储均为可选证据源，缺失时响应顶部标记
+    `historyAvailable=false`，不伪造空历史；
+  - 只读 API 不写审计，权限为 `OBSERVATION_REPORT_READ`。
 - 审计导出 `POST /api/audits/exports`：
   - 支持 scene、slot、operationType、operator、status 和时间窗口过滤；
   - `limit` 默认 1000、上限 10000；
@@ -424,7 +442,7 @@
   `resumeSlotFromDbOnly`，并要求独立 `SLOT_RECOVER_DB_ONLY` 权限。
 - 管理后台测试覆盖认证、403 授权拒绝、可信审计、审批双人复核、审批复用
   冲突、确认协议、404、409、对账行为、持久化审计快照、审批持久化和
-  CSV 导出。
+  CSV 导出、生产观测报表的重复 / 跳号 / 停滞 / 容量语义和自动装配。
 
 ### 服务形态
 
@@ -500,7 +518,7 @@
 | server | 17 个测试通过（含 REMOTE 数据面、注册生命周期、数据源装配、MyBatis 装配和 K8s 探针） |
 | client | 19 个测试通过 |
 | grpc | 7 个测试通过 |
-| admin | 138 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、DB_ONLY 恢复编排和 Web UI） |
+| admin | 147 个测试通过（含审批流、审批容量保护、持久化审批、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心、DB_ONLY 恢复编排、生产观测报表和 Web UI） |
 | example | 编译通过 |
 
 Boot 依赖矩阵验证结果：
@@ -598,11 +616,11 @@ public interface RedisScriptExecutor {
 ### 对账与观测
 
 核心只读对账器、结构化报告、告警监听器、可调度 Job 和 Boot 定时对账自动装配
-已实现，并补充了执行记录、结果 / 差异 / 耗时指标、管理 API 查询和 Web UI
-基础查询入口。尚未实现：
+已实现，并补充了执行记录、结果 / 差异 / 耗时指标、管理 API 查询、
+生产观测报表和 Web UI 基础查询入口。尚未实现：
 
 - 业务抽样对账报告的持久化和独立检索；
-- 重复、跳号、停滞和恢复延迟报表；
+- 生产报表的长周期留存、异步导出和趋势分析；
 - Runbook 时间线页面和业务补偿工单的自动编排。
 
 ### 管理后台 UI 与生产级权限
@@ -612,7 +630,7 @@ public interface RedisScriptExecutor {
 - 公司 SSO / RBAC 的具体适配（安全 SPI 已提供）；
 - 公司统一审批平台的接入适配（内置审批 API 与存储 SPI 已提供）；
 - 异步审计导出任务和长周期留存治理；
-- 批量巡检、容量报表和告警工作台；
+- 批量巡检、报表异步导出和告警工作台；
 - 更细粒度的分步向导、时间线展示和更多高危动作的审批编排。
 
 ### 严格连号
@@ -654,7 +672,7 @@ public interface RedisScriptExecutor {
 1. 为 Jedis / Lettuce / Redisson 适配器补充真实 Redis 压测和代理拓扑支持。
 2. 用真实 Redis Cluster / Sentinel 验证 Lua 脚本、hash tag、拓扑重定向和主从切换。
 3. 接入真实入口隔离适配器，并完成 DB_ONLY 恢复 NORMAL 的完整编排与演练。
-4. 在内置 Web UI 上补齐生产级重复、跳号、停滞、恢复延迟和容量报表。
+4. 为生产观测报表补齐长周期留存、异步导出和趋势分析。
 5. 在真实 DB / Redis / 容器环境完成上述故障注入演练。
 6. 明确业务表唯一索引兜底和重复 ID 补偿流程。
 7. 将 Boot 2 / 3 / 4 矩阵纳入 CI，持续覆盖新补丁版本。

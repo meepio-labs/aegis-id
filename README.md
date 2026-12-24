@@ -390,6 +390,10 @@ aegis:
         capacity: 1000
       auto-freeze:
         enabled: true
+      observation:
+        stall-warning-after-millis: 300000
+        capacity-warn-percent: 70
+        capacity-critical-percent: 90
 ```
 
 所有请求必须携带：
@@ -430,11 +434,36 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 可以在自定义安全管理器中
 直接判断权限点。
 
+### 生产观测报表
+
+`GET /api/observation/report` 提供只读值班视图，支持 `sceneId` 精确过滤和
+`limit` 历史条数（默认 100，范围 1～1000）。报表不修改任何状态，也不写
+审计；权限为 `OBSERVATION_REPORT_READ`。
+
+报表聚合五类信息：
+
+- **重复**：把业务样本重复、业务键重复、DB 活动区间重叠等稳定错误码归为
+  已确认重复；Redis epoch / route 回退和 alloc 不一致只列为疑似风险，不能
+  在报表里自动升级为已确认。
+- **跳号**：读取 `PROMOTED` 故障切换会话，按
+  `safeAuthorizedEnd - dbAuthorizedEnd` 估算永久废弃尾部；这是上界观测值，
+  不是可以回收的区间。
+- **停滞**：按最新对账记录判断缺证据、失败、过期；CLOSED 场景不参与
+  freshness 检查。默认 5 分钟无成功对账输出 STALE。
+- **恢复延迟**：统计 DB_ONLY 恢复会话的执行中、成功、取消、失败与耗时。
+- **容量**：`maxSequence + 1` 为容量，`max(initialLocalSeq, currentSeq,
+  authorizedEnd)` 为已消耗，符合“预占即消耗”原则；达到阈值输出
+  WARNING / CRITICAL，超容量强制 CRITICAL。
+
+对账报告、故障切换会话和恢复会话存储都是可选证据源。任一存储未装配时，
+报表会在响应顶部标记对应 `historyAvailable=false`，不会静默假设没有事件。
+
 当前提供的能力：
 
 | 类型 | API |
 | --- | --- |
 | 查询 | 场景、槽、range 授权、alloc 观测、审计列表和单条审计 |
+| 观测 | 重复 / 跳号 / 停滞 / 恢复延迟 / 容量生产报表 |
 | 场景操作 | 创建场景、创建槽、关闭场景 |
 | 槽操作 | 冻结、恢复、提升 DB_ONLY |
 | 对账 | 单槽只读对账、业务 ID 抽样对账、最近执行记录列表、单条执行记录详情 |
@@ -451,6 +480,7 @@ DB_ONLY 提升、审批查询 / 发起 / 决策、range / alloc / 对账 / 审�
 - CRITICAL 事件接手 / 关闭；
 - 审批创建、通过、拒绝和撤销；
 - DB_ONLY 受控切换和受控恢复会话；
+- 重复 / 跳号 / 停滞 / 恢复延迟 / 容量生产报表；
 - 审计列表与 CSV 导出；
 - 原生 API 调试入口。
 
@@ -838,7 +868,7 @@ mvn -o test
 - server：17 个 REMOTE 数据面 / 注册生命周期 / 数据源装配 / MyBatis 装配 / K8s 探针测试
 - client：19 个 REMOTE 客户端、传输和自动装配测试
 - grpc：7 个协议与自动装配测试
-- admin：101 个管理控制面测试（含业务抽样对账、持久化审计、CSV 导出、CRITICAL 自动冻结和事件中心）
+- admin：147 个管理控制面测试（含业务抽样对账、持久化审计、CSV 导出、CRITICAL 自动冻结、事件中心和生产观测报表）
 - drill：6 个协议故障演练测试
 - example：编译通过
 
@@ -860,7 +890,7 @@ mvn -o test
 
 - Jedis / Lettuce / Redisson 适配器的代理和公司统一 Redis SDK 接入（单机、Cluster、Sentinel 自动装配已提供，真实 Cluster / Sentinel 故障演练未完成）
 - 旧入口物理隔离、DB_ONLY 恢复 NORMAL 和切换流程的完整控制面编排
-- 管理后台 UI、事件中心页面和重复 / 跳号 / 停滞报表（事件中心 API 已实现；单槽对账历史已支持 DB 持久化，业务抽样对账当前仅提供实时 API）
+- 业务抽样对账报告的持久化、Runbook 时间线页面和长周期报表留存（生产观测报表 API 与 Web UI 已实现）
 - 公司 SSO / RBAC 具体适配、公司统一审批平台适配和异步审计导出任务
 - 完整故障注入演练
 - gRPC TLS / mTLS 生产加固、真实注册中心适配和注册中心断连 / 实例摘除演练

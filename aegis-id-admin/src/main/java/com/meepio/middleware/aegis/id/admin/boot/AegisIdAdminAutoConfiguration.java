@@ -13,6 +13,7 @@ import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentTicketPublishe
 import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncidentListener;
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationReportService;
 import com.meepio.middleware.aegis.id.admin.failover.InMemorySlotFailoverStore;
 import com.meepio.middleware.aegis.id.admin.failover.ManualSlotEntryIsolationManager;
 import com.meepio.middleware.aegis.id.admin.failover.MyBatisSlotFailoverStore;
@@ -33,6 +34,7 @@ import com.meepio.middleware.aegis.id.admin.security.StaticTokenAdminSecurityMan
 import com.meepio.middleware.aegis.id.admin.reconcile.CriticalReconciliationFreezeListener;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdAdminController;
 import com.meepio.middleware.aegis.id.admin.web.AegisIdIncidentController;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdObservationController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.authority.AegisIdAuthority;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -589,5 +591,53 @@ public class AegisIdAdminAutoConfiguration {
             AdminAuditRecorder auditRecorder) {
         return new AegisIdSlotRecoveryController(recoveryService,
                 securityManager, approvalService, auditRecorder);
+    }
+
+    /**
+     * 生产观测报表聚合服务。
+     *
+     * <p>执行流程：</p>
+     * <ol>
+     *   <li>从 AegisIdService 读取场景契约和槽权威状态；</li>
+     *   <li>用 ObjectProvider 读取可选证据存储，允许宿主只装配部分能力；
+     *       缺失的存储会在报表顶部标记 historyAvailable=false；</li>
+     *   <li>校验管理后台阈值后创建只读服务。</li>
+     * </ol>
+     */
+    @Bean
+    @ConditionalOnMissingBean
+    public ObservationReportService observationReportService(
+            AegisIdService service,
+            AdminConsoleProperties properties,
+            ObjectProvider<ReconciliationReportStore> reportStoreProvider,
+            ObjectProvider<SlotFailoverStore> failoverStoreProvider,
+            ObjectProvider<SlotRecoveryStore> recoveryStoreProvider) {
+        properties.validateForEnabled();
+        return new ObservationReportService(service,
+                reportStoreProvider.getIfAvailable(),
+                failoverStoreProvider.getIfAvailable(),
+                recoveryStoreProvider.getIfAvailable(), properties);
+    }
+
+    /**
+     * 生产观测报表控制器。
+     *
+     * <p>报表能力与场景、事件和故障编排解耦，管理后台开启即默认可用。
+     * 它始终只读，不写审计，也不提供任何修改槽状态的隐藏参数。</p>
+     */
+    @Bean
+    @ConditionalOnBean(ObservationReportService.class)
+    public AegisIdObservationController aegisIdObservationController(
+            ObservationReportService reportService,
+            ObjectProvider<AdminSecurityManager> securityManagerProvider) {
+        AdminSecurityManager securityManager =
+                securityManagerProvider.getIfAvailable();
+        if (securityManager == null) {
+            throw new BeanCreationException(
+                    "aegis-id observation API requires an "
+                            + "AdminSecurityManager bean");
+        }
+        return new AegisIdObservationController(reportService,
+                securityManager);
     }
 }
