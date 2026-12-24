@@ -100,6 +100,33 @@ public class InMemoryAdminIncidentStoreTest {
         assertEquals(1, limited.size());
     }
 
+    /**
+     * sourceType 是事件中心的来源隔离维度。
+     *
+     * <p>观测告警和对账告警可能指向同一个场景甚至同一个槽。如果查询时
+     * 无法按来源过滤，值班就无法判断当前事件是“已发现重号事实”还是
+     * “指标达到告警阈值”，容易误用高危恢复动作。</p>
+     */
+    @Test
+    public void shouldListBySourceType() {
+        store.insert(record("event-001", "fingerprint-001", 100L));
+        store.insert(observationRecord("event-002", "fingerprint-002", 101L));
+
+        List<AdminIncidentRecord> observation = store.list(
+                new AdminIncidentQuery(10, "order", null, null, null,
+                        "OBSERVATION_ALERT"));
+        List<AdminIncidentRecord> reconciliation = store.list(
+                new AdminIncidentQuery(10, "order", null, null, null,
+                        AdminIncidentService.SOURCE_RECONCILIATION));
+
+        assertEquals(1, observation.size());
+        assertEquals("event-002", observation.get(0).getEventId());
+        assertEquals("OBSERVATION_ALERT",
+                observation.get(0).getSourceType());
+        assertEquals(1, reconciliation.size());
+        assertEquals("event-001", reconciliation.get(0).getEventId());
+    }
+
     @Test
     public void shouldFailWhenCapacityIsExhausted() {
         store.insert(record("event-001", "fingerprint-001", 100L));
@@ -130,6 +157,31 @@ public class InMemoryAdminIncidentStoreTest {
                 "critical summary",
                 AdminIncidentService.RECOMMEND_PROMOTE_DB_ONLY,
                 "Redis execution state is suspect",
+                null,
+                null,
+                AdminIncidentTicketStatus.NONE,
+                null,
+                timestamp,
+                timestamp);
+    }
+
+    /** 构造观测告警事件，验证来源过滤不会依赖其他过滤条件。 */
+    private static AdminIncidentRecord observationRecord(String eventId,
+                                                          String fingerprint,
+                                                          long timestamp) {
+        return new AdminIncidentRecord(
+                eventId,
+                "OBSERVATION_ALERT",
+                fingerprint,
+                "order",
+                3,
+                AdminIncidentSeverity.P1,
+                java.util.Collections.singletonList("OBS_SLOT_STALLED"),
+                AdminIncidentStatus.OPEN,
+                "Observation alert on order/3",
+                "slot stalled",
+                AdminIncidentService.RECOMMEND_MANUAL_REVIEW,
+                "Inspect slot scheduling",
                 null,
                 null,
                 AdminIncidentTicketStatus.NONE,

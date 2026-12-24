@@ -601,6 +601,32 @@ public class AdminConsoleProperties {
      */
     public static class Observation {
 
+        /** 是否启用周期快照和告警评估任务；默认 true。 */
+        private boolean monitorEnabled = true;
+
+        /** 快照与告警评估周期，单位毫秒，默认 60 秒。 */
+        private long monitorIntervalMillis = 60000L;
+
+        /** 每次生成观测报表读取的历史条数上限。 */
+        private int historyLimit = 1000;
+
+        /** 内存快照容量；容量满时拒绝写入，不静默淘汰历史。 */
+        private int snapshotCapacity = 10000;
+
+        /** 同一告警规则的指纹去重窗口，单位毫秒，默认 5 分钟。 */
+        private long alertDedupWindowMillis = 300000L;
+
+        /** DB_ONLY 恢复耗时超过该阈值时产生 P2 告警，单位毫秒。 */
+        private long recoverySlowAfterMillis = 900000L;
+
+        /**
+         * 是否对观测数据源缺失创建 P2 事件。
+         *
+         * <p>默认 false，因为本地演示或灰度环境经常没有完整历史。生产
+         * 环境建议开启，并确认存储依赖的监控不会把部署窗口误报为故障。</p>
+         */
+        private boolean alertOnDataSourceMissing = false;
+
         /**
          * 槽位对账停滞告警阈值，单位毫秒。
          *
@@ -626,6 +652,62 @@ public class AdminConsoleProperties {
          * 平台永不回绕 localSeq；序列超过容量时报表强制 CRITICAL。</p>
          */
         private int capacityCriticalPercent = 90;
+
+        public boolean isMonitorEnabled() {
+            return monitorEnabled;
+        }
+
+        public void setMonitorEnabled(boolean monitorEnabled) {
+            this.monitorEnabled = monitorEnabled;
+        }
+
+        public long getMonitorIntervalMillis() {
+            return monitorIntervalMillis;
+        }
+
+        public void setMonitorIntervalMillis(long monitorIntervalMillis) {
+            this.monitorIntervalMillis = monitorIntervalMillis;
+        }
+
+        public int getHistoryLimit() {
+            return historyLimit;
+        }
+
+        public void setHistoryLimit(int historyLimit) {
+            this.historyLimit = historyLimit;
+        }
+
+        public int getSnapshotCapacity() {
+            return snapshotCapacity;
+        }
+
+        public void setSnapshotCapacity(int snapshotCapacity) {
+            this.snapshotCapacity = snapshotCapacity;
+        }
+
+        public long getAlertDedupWindowMillis() {
+            return alertDedupWindowMillis;
+        }
+
+        public void setAlertDedupWindowMillis(long alertDedupWindowMillis) {
+            this.alertDedupWindowMillis = alertDedupWindowMillis;
+        }
+
+        public long getRecoverySlowAfterMillis() {
+            return recoverySlowAfterMillis;
+        }
+
+        public void setRecoverySlowAfterMillis(long recoverySlowAfterMillis) {
+            this.recoverySlowAfterMillis = recoverySlowAfterMillis;
+        }
+
+        public boolean isAlertOnDataSourceMissing() {
+            return alertOnDataSourceMissing;
+        }
+
+        public void setAlertOnDataSourceMissing(boolean alertOnDataSourceMissing) {
+            this.alertOnDataSourceMissing = alertOnDataSourceMissing;
+        }
 
         public long getStallWarningAfterMillis() {
             return stallWarningAfterMillis;
@@ -660,6 +742,31 @@ public class AdminConsoleProperties {
          * 因此在启用管理后台时直接启动失败。</p>
          */
         public void validate() {
+            if (monitorIntervalMillis <= 0L) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.observation.monitor-interval-millis "
+                                + "must be positive");
+            }
+            if (historyLimit <= 0 || historyLimit > 1000) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.observation.history-limit "
+                                + "must be between 1 and 1000");
+            }
+            if (snapshotCapacity <= 0) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.observation.snapshot-capacity "
+                                + "must be positive");
+            }
+            if (alertDedupWindowMillis <= 0L) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.observation.alert-dedup-window-millis "
+                                + "must be positive");
+            }
+            if (recoverySlowAfterMillis <= 0L) {
+                throw new IllegalStateException(
+                        "aegis.id.admin.observation.recovery-slow-after-millis "
+                                + "must be positive");
+            }
             if (stallWarningAfterMillis <= 0L) {
                 throw new IllegalStateException(
                         "aegis.id.admin.observation.stall-warning-after-millis "

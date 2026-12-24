@@ -166,7 +166,15 @@ public class AegisIdIncidentControllerTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CONFLICT"));
 
-        AdminAuditRecord failed = auditRecorder.list(3).get(0);
+        // 同一毫秒内可能产生多条审计记录，InMemoryAdminAuditRecorder 的排序会退化为
+        // operationId 倒序，因此不能依赖 list(3).get(0) 定位最后一条失败记录。
+        // 这里按“操作类型 + 失败状态”精确查找，验证冲突请求确实落下了 FAILED 审计。
+        AdminAuditRecord failed = auditRecorder.list(3).stream()
+                .filter(record -> "INCIDENT_CLOSE".equals(record.getOperationType()))
+                .filter(record -> AdminAuditStatus.FAILED == record.getStatus())
+                .findFirst()
+                .orElseThrow(() -> new AssertionError(
+                        "conflict close request must record a failed audit"));
         assertEquals("INCIDENT_CLOSE", failed.getOperationType());
         assertEquals(AdminAuditStatus.FAILED, failed.getStatus());
     }

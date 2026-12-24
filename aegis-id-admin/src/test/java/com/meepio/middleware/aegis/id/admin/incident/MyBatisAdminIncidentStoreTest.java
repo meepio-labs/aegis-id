@@ -148,6 +148,36 @@ public class MyBatisAdminIncidentStoreTest {
         assertEquals(0, filtered.size());
     }
 
+    /**
+     * SQL 层同样必须支持 sourceType 过滤。
+     *
+     * <p>控制台的事件工作台会把对账事件和观测告警分开展示。该过滤必须
+     * 下推到数据库，不能先全量拉取再在 JVM 过滤，否则事件规模增长后
+     * 会把查询接口变成全表扫描入口。</p>
+     */
+    @Test
+    public void shouldListBySourceTypeInDatabase() {
+        store.insert(record("event-reconciliation", "fingerprint-reconciliation",
+                100L));
+        store.insert(observationRecord("event-observation",
+                "fingerprint-observation", 200L));
+
+        List<AdminIncidentRecord> observation = store.list(
+                new AdminIncidentQuery(10, "order", null, null, null,
+                        "OBSERVATION_ALERT"));
+        List<AdminIncidentRecord> reconciliation = store.list(
+                new AdminIncidentQuery(10, "order", null, null, null,
+                        AdminIncidentService.SOURCE_RECONCILIATION));
+
+        assertEquals(1, observation.size());
+        assertEquals("event-observation", observation.get(0).getEventId());
+        assertEquals("OBSERVATION_ALERT",
+                observation.get(0).getSourceType());
+        assertEquals(1, reconciliation.size());
+        assertEquals("event-reconciliation",
+                reconciliation.get(0).getEventId());
+    }
+
     private static AdminIncidentRecord record(String eventId,
                                               String fingerprint,
                                               long timestamp) {
@@ -164,6 +194,31 @@ public class MyBatisAdminIncidentStoreTest {
                 "critical summary",
                 AdminIncidentService.RECOMMEND_MANUAL_REVIEW,
                 "DB authority invariant is broken",
+                null,
+                null,
+                AdminIncidentTicketStatus.NONE,
+                null,
+                timestamp,
+                timestamp);
+    }
+
+    /** 构造观测告警事件，验证 SQL 来源条件只影响目标来源。 */
+    private static AdminIncidentRecord observationRecord(String eventId,
+                                                          String fingerprint,
+                                                          long timestamp) {
+        return new AdminIncidentRecord(
+                eventId,
+                "OBSERVATION_ALERT",
+                fingerprint,
+                "order",
+                3,
+                AdminIncidentSeverity.P1,
+                Arrays.asList("OBS_CAPACITY_CRITICAL"),
+                AdminIncidentStatus.OPEN,
+                "Observation alert on order/3",
+                "capacity is critical",
+                AdminIncidentService.RECOMMEND_MANUAL_REVIEW,
+                "Confirm capacity before issuing more IDs",
                 null,
                 null,
                 AdminIncidentTicketStatus.NONE,

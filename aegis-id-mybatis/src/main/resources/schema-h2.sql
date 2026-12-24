@@ -362,3 +362,33 @@ CREATE INDEX IF NOT EXISTS idx_id_report_export_created
 
 CREATE INDEX IF NOT EXISTS idx_id_report_export_status_created
     ON id_report_export_task (status, created_at_millis);
+
+-- 生产观测报表快照。
+-- 只保存汇总指标：趋势页用于定位异常窗口，复盘时仍需读取完整观测报表
+-- 或异步导出证据；三个 available 字段用于防止把数据源缺失误读为健康。
+CREATE TABLE IF NOT EXISTS id_observation_snapshot (
+    snapshot_id VARCHAR(36) NOT NULL,
+    scene_id VARCHAR(64),
+    captured_at_millis BIGINT NOT NULL,
+    reconciliation_history_available BOOLEAN NOT NULL,
+    failover_history_available BOOLEAN NOT NULL,
+    recovery_history_available BOOLEAN NOT NULL,
+    confirmed_duplicate_count INT NOT NULL,
+    duplicate_risk_count INT NOT NULL,
+    skip_session_count INT NOT NULL,
+    estimated_skipped_id_count BIGINT NOT NULL,
+    stalled_slot_count INT NOT NULL,
+    active_recovery_count INT NOT NULL,
+    recovered_recovery_count INT NOT NULL,
+    max_recovery_latency_millis BIGINT NOT NULL,
+    capacity_warning_count INT NOT NULL,
+    capacity_critical_count INT NOT NULL,
+    recorded_at TIMESTAMP(3) NOT NULL,
+    PRIMARY KEY (snapshot_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_id_observation_snapshot_scene_time
+    ON id_observation_snapshot (scene_id, captured_at_millis);
+
+CREATE INDEX IF NOT EXISTS idx_id_observation_snapshot_time
+    ON id_observation_snapshot (captured_at_millis);

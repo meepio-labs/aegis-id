@@ -1,15 +1,28 @@
 package com.meepio.middleware.aegis.id.admin.web;
 
+import com.meepio.middleware.aegis.id.admin.api.AdminOperationResponse;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecord;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditRecorder;
+import com.meepio.middleware.aegis.id.admin.audit.AdminAuditStatus;
+import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentRecord;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationAlertService;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReport;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReportQuery;
 import com.meepio.middleware.aegis.id.admin.observation.ObservationReportService;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationTrendReport;
+import com.meepio.middleware.aegis.id.admin.observation.ObservationTrendService;
 import com.meepio.middleware.aegis.id.admin.security.AdminPermission;
+import com.meepio.middleware.aegis.id.admin.security.AdminPrincipal;
 import com.meepio.middleware.aegis.id.admin.security.AdminSecurityManager;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
 
 /**
  * 生产观测报表 HTTP API。
@@ -37,12 +50,32 @@ public final class AegisIdObservationController {
     /** 报表聚合服务。 */
     private final ObservationReportService reportService;
 
+    /** 趋势聚合服务。 */
+    private final ObservationTrendService trendService;
+
+    /** 告警评估服务。 */
+    private final ObservationAlertService alertService;
+
     /** 服务端安全管理器，负责认证和权限判断。 */
     private final AdminSecurityManager securityManager;
 
+    /** 手动告警评估审计。 */
+    private final AdminAuditRecorder auditRecorder;
+
+    /**
+     * 构造观测 API。
+     *
+     * <p>alertService 允许为空：事件中心可被演练环境显式关闭。此时报表和
+     * 趋势仍然可用，手动告警评估在调用时返回 503，而不是启动失败或伪造
+     * “评估成功、没有事件”。</p>
+     */
+
     public AegisIdObservationController(
             ObservationReportService reportService,
-            AdminSecurityManager securityManager) {
+            ObservationTrendService trendService,
+            ObservationAlertService alertService,
+            AdminSecurityManager securityManager,
+            AdminAuditRecorder auditRecorder) {
         if (reportService == null) {
             throw new IllegalArgumentException(
                     "reportService must not be null");
@@ -51,8 +84,14 @@ public final class AegisIdObservationController {
             throw new IllegalArgumentException(
                     "securityManager must not be null");
         }
+        if (auditRecorder == null) {
+            throw new IllegalArgumentException("auditRecorder must not be null");
+        }
         this.reportService = reportService;
+        this.trendService = trendService;
+        this.alertService = alertService;
         this.securityManager = securityManager;
+        this.auditRecorder = auditRecorder;
     }
 
     /**
@@ -78,5 +117,91 @@ public final class AegisIdObservationController {
         return reportService.report(
                 new ObservationReportQuery(sceneId, limit),
                 System.currentTimeMillis());
+    }
+
+    /**
+     * 查询观测趋势。
+     *
+     * <p>默认查询最近 24 小时、5 分钟一个桶。返回值中的 dataComplete
+     * 为 false 时，只能说明趋势证据不完整，不能说明风险指标为零。</p>
+     */
+    @GetMapping("/trend")
+    public ObservationTrendReport trend(
+            @RequestParam(required = false) String sceneId,
+            @RequestParam(required = false) Long fromMillis,
+            @RequestParam(required = false) Long toMillis,
+            @RequestParam(defaultValue = "300000") long bucketMillis,
+            @RequestParam(defaultValue = "1000") int limit,
+            @RequestHeader(value = TOKEN_HEADER, required = false)
+            String token) {
+        securityManager.requirePermission(
+                securityManager.authenticate(token),
+                AdminPermission.OBSERVATION_TREND_READ);
+        long now = System.currentTimeMillis();
+        long to = toMillis == null ? now : toMillis.longValue();
+        long from = fromMillis == null
+                ? to - 24L * 60L * 60L * 1000L : fromMillis.longValue();
+        if (bucketMillis <= 0L) {
+            throw new IllegalArgumentException("bucketMillis must be positive");
+        }
+        if (limit <= 0 || limit > 10000) {
+            throw new IllegalArgumentException(
+                    "limit must be between 1 and 10000");
+        }
+        return trendService.trend(sceneId, from, to, bucketMillis, limit);
+    }
+
+    /**
+     * 手动触发一次告警评估。
+     *
+     * <p>执行流程：认证 -> 写 SUBMITTED 审计 -> 生成当前报表 -> 评估
+     * 阈值 -> 创建 / 复用事件 -> 写 SUCCESS 审计。该接口不会执行冻结、
+     * 恢复或 epoch 提升。</p>
+     */
+    @PostMapping("/alerts/evaluate")
+    public AdminOperationResponse<List<AdminIncidentRecord>> evaluateAlerts(
+            @RequestParam(required = false) String sceneId,
+            @RequestParam(defaultValue = "100") int limit,
+            @RequestParam String reason,
+            @RequestHeader(value = TOKEN_HEADER, required = false)
+            String token) {
+        AdminPrincipal principal = securityManager.authenticate(token);
+        securityManager.requirePermission(principal,
+                AdminPermission.OBSERVATION_ALERT_EVALUATE);
+        if (alertService == null) {
+            throw new AdminObservationAlertUnavailableException(
+                    "observation alert evaluation requires the incident center");
+        }
+        if (limit <= 0 || limit > 1000) {
+            throw new IllegalArgumentException(
+                    "limit must be between 1 and 1000");
+        }
+        if (reason == null || reason.trim().isEmpty()) {
+            throw new IllegalArgumentException("reason must not be blank");
+        }
+
+        String operationId = UUID.randomUUID().toString();
+        AdminAuditRecord submitted = new AdminAuditRecord(operationId,
+                "OBSERVATION_ALERT_EVALUATE", sceneId, null,
+                principal.getUserId(), principal.getSourceType(), reason,
+                AdminAuditStatus.SUBMITTED, System.currentTimeMillis(), null);
+        auditRecorder.record(submitted);
+        try {
+            ObservationReport report = reportService.report(
+                    new ObservationReportQuery(sceneId, limit),
+                    System.currentTimeMillis());
+            List<AdminIncidentRecord> incidents =
+                    alertService.evaluate(report, System.currentTimeMillis());
+            auditRecorder.record(submitted.withStatus(
+                    AdminAuditStatus.SUCCESS, System.currentTimeMillis(),
+                    "evaluated " + incidents.size() + " observation alerts"));
+            return new AdminOperationResponse<List<AdminIncidentRecord>>(
+                    operationId, "SUCCESS", incidents);
+        } catch (RuntimeException ex) {
+            auditRecorder.record(submitted.withStatus(
+                    AdminAuditStatus.FAILED, System.currentTimeMillis(),
+                    ex.getMessage()));
+            throw ex;
+        }
     }
 }

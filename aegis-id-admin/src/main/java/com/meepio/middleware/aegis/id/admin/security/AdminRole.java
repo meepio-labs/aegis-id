@@ -29,7 +29,8 @@ public enum AdminRole {
             AdminPermission.AUDIT_READ,
             AdminPermission.APPROVAL_READ,
             AdminPermission.INCIDENT_READ,
-            AdminPermission.OBSERVATION_REPORT_READ)),
+            AdminPermission.OBSERVATION_REPORT_READ,
+            AdminPermission.OBSERVATION_TREND_READ)),
 
     /** 值班角色：只读能力之外可以执行冻结和手动对账。 */
     ONCALL(EnumSet.of(
@@ -46,7 +47,9 @@ public enum AdminRole {
             AdminPermission.APPROVAL_REQUEST,
             AdminPermission.INCIDENT_READ,
             AdminPermission.INCIDENT_ACK,
-            AdminPermission.OBSERVATION_REPORT_READ)),
+            AdminPermission.OBSERVATION_REPORT_READ,
+            AdminPermission.OBSERVATION_TREND_READ,
+            AdminPermission.OBSERVATION_ALERT_EVALUATE)),
 
     /** 平台运营角色：可执行场景写操作和槽恢复。 */
     OPERATOR(EnumSet.of(
@@ -71,6 +74,8 @@ public enum AdminRole {
             AdminPermission.INCIDENT_ACK,
             AdminPermission.INCIDENT_RESOLVE,
             AdminPermission.OBSERVATION_REPORT_READ,
+            AdminPermission.OBSERVATION_TREND_READ,
+            AdminPermission.OBSERVATION_ALERT_EVALUATE,
             AdminPermission.REPORT_EXPORT_SUBMIT,
             AdminPermission.REPORT_EXPORT_READ)),
 
@@ -95,6 +100,7 @@ public enum AdminRole {
             AdminPermission.APPROVAL_READ,
             AdminPermission.INCIDENT_READ,
             AdminPermission.OBSERVATION_REPORT_READ,
+            AdminPermission.OBSERVATION_TREND_READ,
             AdminPermission.REPORT_EXPORT_SUBMIT,
             AdminPermission.REPORT_EXPORT_READ));
 
