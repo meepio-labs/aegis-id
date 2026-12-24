@@ -288,6 +288,48 @@
 - 业务报告不复用 `id_reconciliation_execution`，避免混淆平台状态对账与业务
   落库抽样两种语义。
 
+### 8.5 `id_report_export_task`
+
+报表异步导出任务表。它保存的是“谁在什么时候、为什么、导出了哪个范围的
+报表”，以及成功后的 CSV 快照。该表是审计证据，不是发号权威状态，禁止参与
+授权、恢复、epoch 提升或号码回收决策。
+
+| 字段 | 类型 | 约束 / 说明 |
+| --- | --- | --- |
+| `task_id` | `VARCHAR(36)` / `CHAR(36)` | PK，导出任务 ID |
+| `type` | `VARCHAR(32)` | `OBSERVATION` / `BUSINESS_SUMMARY` / `BUSINESS_DETAIL` |
+| `scene_id` | `VARCHAR(64)` | 可选场景过滤；NULL 表示不过滤场景 |
+| `target_report_id` | `VARCHAR(36)` / `CHAR(36)` | `BUSINESS_DETAIL` 的目标报告；其他类型必须为空 |
+| `history_limit` | `INT` | 历史 / 聚合条数上限，1～1000 |
+| `requester_id` | `VARCHAR(64)` | 服务端认证主体 ID，不来自请求体 |
+| `requester_source` | `VARCHAR(64)` | 主体来源，例如 TOKEN / EXTERNAL |
+| `reason` | `VARCHAR(512)` | 导出原因，必填，用于事后解释 |
+| `status` | `VARCHAR(16)` | `PENDING / RUNNING / SUCCESS / FAILED` |
+| `row_count` | `INT` | 成功导出的数据行数；失败时保留提交时的 0 |
+| `error_message` | `VARCHAR(1000)` | 失败原因；成功任务为 NULL |
+| `created_at_millis` | `BIGINT` | 任务创建时间 |
+| `updated_at_millis` | `BIGINT` | 状态最后推进时间 |
+| `recorded_at` | `TIMESTAMP(3)` / `DATETIME(3)` | DB 记录写入时间 |
+| `content` | `CLOB` / `MEDIUMTEXT` | 成功任务的 UTF-8 CSV；失败或未完成任务为 NULL |
+
+索引：
+
+- 主键：`task_id`
+- 查询索引：`(created_at_millis)`
+- 留存清理索引：`(status, created_at_millis)`
+
+关键规则：
+
+- 任务先以 `PENDING` 持久化，再投递后台执行器；不能先执行再补记录。
+- `PENDING -> RUNNING -> SUCCESS` 和 `PENDING / RUNNING -> FAILED` 必须用条件
+  UPDATE（CAS）推进，防止旧线程覆盖新状态。
+- 列表查询必须排除 `content` 大字段；只有查询成功任务详情或下载时才读取。
+- 只有 `SUCCESS` 任务允许下载内容；`FAILED` 任务不能返回半成品 CSV。
+- 留存清理只删除超过保留期的 `SUCCESS / FAILED` 终态任务，不清理
+  `PENDING / RUNNING`，避免把状态不确定的任务删成不可解释。
+- 无 MyBatis 基础设施时可退回内存实现；容量满时拒绝新任务，不允许淘汰历史
+  证据。
+
 ## 9. Redis 核心结构
 
 Redis 不属于 DB 表，但与核心表强相关，单独列出。

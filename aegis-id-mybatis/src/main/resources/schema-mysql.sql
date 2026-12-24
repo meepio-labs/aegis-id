@@ -314,3 +314,31 @@ CREATE TABLE IF NOT EXISTS id_business_reconciliation_issue (
     CONSTRAINT ck_id_business_severity CHECK (
         severity IN ('INFO', 'WARN', 'CRITICAL'))
 );
+
+-- 报表异步导出任务。
+-- content 只在任务成功后写入；列表 SQL 会显式排除该大字段。MEDIUMTEXT
+-- 足够容纳当前 1000 条上限的 CSV，并避免任务列表查询加载完整内容。
+CREATE TABLE IF NOT EXISTS id_report_export_task (
+    task_id CHAR(36) NOT NULL,
+    type VARCHAR(32) NOT NULL,
+    scene_id VARCHAR(64) NULL,
+    target_report_id CHAR(36) NULL,
+    history_limit INT NOT NULL,
+    requester_id VARCHAR(64) NOT NULL,
+    requester_source VARCHAR(64) NOT NULL,
+    reason VARCHAR(512) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    row_count INT NOT NULL,
+    error_message VARCHAR(1000) NULL,
+    created_at_millis BIGINT NOT NULL,
+    updated_at_millis BIGINT NOT NULL,
+    recorded_at DATETIME(3) NOT NULL,
+    content MEDIUMTEXT NULL,
+    PRIMARY KEY (task_id),
+    KEY idx_id_report_export_created (created_at_millis),
+    KEY idx_id_report_export_status_created (status, created_at_millis),
+    CONSTRAINT ck_id_report_export_type CHECK (
+        type IN ('OBSERVATION', 'BUSINESS_SUMMARY', 'BUSINESS_DETAIL')),
+    CONSTRAINT ck_id_report_export_status CHECK (
+        status IN ('PENDING', 'RUNNING', 'SUCCESS', 'FAILED'))
+);

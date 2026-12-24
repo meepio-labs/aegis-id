@@ -78,6 +78,9 @@ public class AdminConsoleProperties {
     /** 生产观测报表配置。 */
     private Observation observation = new Observation();
 
+    /** 报表异步导出与留存配置。 */
+    private ReportExport reportExport = new ReportExport();
+
     /** 管理后台 Web UI 配置。 */
     private Ui ui = new Ui();
 
@@ -151,6 +154,15 @@ public class AdminConsoleProperties {
 
     public Observation getObservation() {
         return observation;
+    }
+
+    public ReportExport getReportExport() {
+        return reportExport;
+    }
+
+    public void setReportExport(ReportExport reportExport) {
+        this.reportExport = reportExport == null
+                ? new ReportExport() : reportExport;
     }
 
     public void setObservation(Observation observation) {
@@ -254,6 +266,7 @@ public class AdminConsoleProperties {
         slotFailover.validateForEnabled(enabled);
         slotRecovery.validateForEnabled();
         observation.validateForEnabled();
+        reportExport.validateForEnabled();
         security.validateForEnabled(this);
     }
 
@@ -663,6 +676,91 @@ public class AdminConsoleProperties {
 
         private void validateForEnabled() {
             validate();
+        }
+    }
+
+    /**
+     * 报表异步导出与长周期留存配置。
+     *
+     * <p>导出任务属于审计证据，默认开启 API，但内容不能无限保留。留存
+     * 清理只删除超过保留期的 SUCCESS / FAILED 终态任务；PENDING 和
+     * RUNNING 不清理，避免把正在执行或状态不确定的任务删成不可解释。</p>
+     */
+    public static class ReportExport {
+
+        /**
+         * 是否启用报表导出 API 和留存清理。
+         *
+         * <p>默认 true。关闭后不能下载历史导出内容，也不再创建新的导出
+         * 任务；已有 DB 数据不会被自动删除。</p>
+         */
+        private boolean enabled = true;
+
+        /** 内存导出任务容量；容量满时拒绝新任务，不淘汰历史证据。 */
+        private int capacity = 1000;
+
+        /**
+         * 终态任务保留期，单位毫秒。
+         *
+         * <p>默认 90 天。超过该时间后，SUCCESS 内容和 FAILED 元数据会被
+         * 清理；需要满足更长合规要求的环境应显式调大该值。</p>
+         */
+        private long retentionMillis = 90L * 24L * 60L * 60L * 1000L;
+
+        /** 留存清理周期，单位毫秒。清理任务使用单线程，失败不影响导出线程。 */
+        private long cleanupIntervalMillis = 3600000L;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getCapacity() {
+            return capacity;
+        }
+
+        public void setCapacity(int capacity) {
+            this.capacity = capacity;
+        }
+
+        public long getRetentionMillis() {
+            return retentionMillis;
+        }
+
+        public void setRetentionMillis(long retentionMillis) {
+            this.retentionMillis = retentionMillis;
+        }
+
+        public long getCleanupIntervalMillis() {
+            return cleanupIntervalMillis;
+        }
+
+        public void setCleanupIntervalMillis(long cleanupIntervalMillis) {
+            this.cleanupIntervalMillis = cleanupIntervalMillis;
+        }
+
+        /** 校验容量、留存期和清理周期，避免启动后清理任务立即异常。 */
+        private void validateForEnabled() {
+            if (enabled) {
+                if (capacity <= 0) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.report-export.capacity "
+                                    + "must be positive");
+                }
+                if (retentionMillis <= 0L) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.report-export.retention-millis "
+                                    + "must be positive");
+                }
+                if (cleanupIntervalMillis <= 0L) {
+                    throw new IllegalStateException(
+                            "aegis.id.admin.report-export.cleanup-interval-millis "
+                                    + "must be positive");
+                }
+            }
         }
     }
 }
