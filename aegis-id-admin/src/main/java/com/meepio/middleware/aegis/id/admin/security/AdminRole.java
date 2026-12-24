@@ -61,6 +61,7 @@ public enum AdminRole {
             AdminPermission.SLOT_RESUME,
             AdminPermission.SLOT_RECOVER_DB_ONLY,
             AdminPermission.SLOT_FAILOVER_ORCHESTRATE,
+            AdminPermission.SLOT_RECOVERY_ORCHESTRATE,
             AdminPermission.APPROVAL_READ,
             AdminPermission.APPROVAL_REQUEST,
             AdminPermission.APPROVAL_DECIDE,

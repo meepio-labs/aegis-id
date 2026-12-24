@@ -20,6 +20,15 @@ import com.meepio.middleware.aegis.id.admin.incident.AdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.CriticalReconciliationIncidentListener;
 import com.meepio.middleware.aegis.id.admin.incident.InMemoryAdminIncidentStore;
 import com.meepio.middleware.aegis.id.admin.incident.MyBatisAdminIncidentStore;
+import com.meepio.middleware.aegis.id.admin.failover.ManualSlotEntryIsolationManager;
+import com.meepio.middleware.aegis.id.admin.failover.SlotEntryIsolationManager;
+import com.meepio.middleware.aegis.id.admin.recovery.InMemorySlotRecoveryStore;
+import com.meepio.middleware.aegis.id.admin.recovery.ManualRedisRecoveryReadinessManager;
+import com.meepio.middleware.aegis.id.admin.recovery.MyBatisSlotRecoveryStore;
+import com.meepio.middleware.aegis.id.admin.recovery.RedisRecoveryReadinessManager;
+import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryService;
+import com.meepio.middleware.aegis.id.admin.recovery.SlotRecoveryStore;
+import com.meepio.middleware.aegis.id.admin.web.AegisIdSlotRecoveryController;
 import com.meepio.middleware.aegis.id.core.AegisIdService;
 import com.meepio.middleware.aegis.id.core.config.AegisIdSettings;
 import com.meepio.middleware.aegis.id.core.reconcile.InMemoryReconciliationReportStore;
@@ -344,6 +353,98 @@ public class AegisIdAdminAutoConfigurationTest {
         assertTrue(store instanceof MyBatisAdminIncidentStore);
     }
 
+    /**
+     * DB_ONLY 恢复编排默认必须保持关闭。
+     *
+     * <p>恢复动作会重新打开 Redis 补段入口，风险高于普通控制面查询。
+     * 即使管理后台整体开启，只要未显式配置 slot-recovery.enabled，也不应
+     * 创建任何恢复会话存储、服务或 HTTP 入口。</p>
+     */
+    @Test
+    public void shouldKeepSlotRecoveryDisabledByDefault() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token");
+
+        try {
+            context.getBean(SlotRecoveryService.class);
+            fail("slot recovery must stay disabled by default");
+        } catch (Exception expected) {
+            // expected: 恢复编排必须显式开启。
+        }
+    }
+
+    /**
+     * 缺少旧入口隔离适配器时不得暴露恢复 API。
+     *
+     * <p>Redis 就绪适配器可以人工显式开启，但旧入口隔离没有适配器时，
+     * 服务无法证明 DB_ONLY 旧入口已经关闭。此时保留存储和人工 readiness
+     * Bean 没问题，但必须不创建 SlotRecoveryService 和 HTTP Controller，
+     * 避免把请求体证据误当成物理隔离证据。</p>
+     */
+    @Test
+    public void shouldNotCreateSlotRecoveryServiceWithoutIsolationManager() {
+        context = run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token",
+                "--aegis.id.admin.slot-recovery.enabled=true",
+                "--aegis.id.admin.slot-recovery.manual-readiness-enabled=true");
+
+        assertTrue(context.getBean(RedisRecoveryReadinessManager.class)
+                instanceof ManualRedisRecoveryReadinessManager);
+        assertTrue(context.getBean(SlotRecoveryStore.class)
+                instanceof InMemorySlotRecoveryStore);
+        try {
+            context.getBean(SlotRecoveryService.class);
+            fail("slot recovery service requires an isolation manager");
+        } catch (Exception expected) {
+            // expected: 缺少物理隔离适配器。
+        }
+    }
+
+    /**
+     * 两个物理证据适配器都存在时，恢复编排才完整装配。
+     *
+     * <p>测试同时使用人工 Redis 就绪适配器和人工隔离适配器，证明开关、
+     * SPI 和 Controller 的条件链没有断层。生产应替换为真实探测和路由控制
+     * 适配器。</p>
+     */
+    @Test
+    public void shouldCreateSlotRecoveryOrchestrationWhenAdaptersExist() {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, RecoveryAdaptersConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token",
+                "--aegis.id.admin.slot-recovery.enabled=true");
+
+        assertTrue(context.getBean(SlotRecoveryStore.class)
+                instanceof InMemorySlotRecoveryStore);
+        assertNotNull(context.getBean(SlotRecoveryService.class));
+        assertNotNull(context.getBean(AegisIdSlotRecoveryController.class));
+    }
+
+    /**
+     * 有 MyBatis 基础设施时，恢复会话必须持久化。
+     *
+     * <p>RECOVERING 是崩溃窗口，内存会话无法支持跨进程人工对账。若这里
+     * 静默退回内存实现，事故后将无法解释审批是否消费、旧入口是否隔离、
+     * 权威恢复是否已提交。</p>
+     */
+    @Test
+    public void shouldUseMyBatisSlotRecoveryStoreWhenInfrastructureExists() {
+        SpringApplication application = new SpringApplication(
+                TestConfiguration.class, MyBatisConfiguration.class,
+                RecoveryAdaptersConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        context = application.run("--aegis.id.admin.enabled=true",
+                "--aegis.id.admin.token=test-token",
+                "--aegis.id.admin.slot-recovery.enabled=true");
+
+        SlotRecoveryStore store = context.getBean(SlotRecoveryStore.class);
+
+        assertTrue(store instanceof MyBatisSlotRecoveryStore);
+        assertNotNull(context.getBean(SlotRecoveryService.class));
+    }
+
     private ConfigurableApplicationContext run(String... properties) {
         SpringApplication application = application();
         return application.run(properties);
@@ -498,6 +599,25 @@ public class AegisIdAdminAutoConfigurationTest {
                             "SSO principal lacks " + permission.name());
                 }
             };
+        }
+    }
+
+    /**
+     * 提供恢复编排的最小人工适配器。
+     *
+     * <p>这里只用于装配条件测试；生产必须替换为真实 Redis 探测和入口
+     * 隔离实现，不能把人工适配器作为默认安全边界。</p>
+     */
+    @Configuration
+    static class RecoveryAdaptersConfiguration {
+        @Bean
+        public RedisRecoveryReadinessManager redisRecoveryReadinessManager() {
+            return new ManualRedisRecoveryReadinessManager();
+        }
+
+        @Bean
+        public SlotEntryIsolationManager slotEntryIsolationManager() {
+            return new ManualSlotEntryIsolationManager();
         }
     }
 }

@@ -49,6 +49,15 @@ public enum AdminPermission {
      */
     SLOT_FAILOVER_ORCHESTRATE,
 
+    /**
+     * 编排 DB_ONLY 槽恢复会话。
+     *
+     * <p>该权限覆盖新 Redis bucket 就绪验证、旧入口隔离、审批后恢复和
+     * 取消。它与一次性恢复权限分离，便于平台把完整证据链流程单独授权给
+     * 平台运营，而不会让所有能直接恢复的人绕过编排。</p>
+     */
+    SLOT_RECOVERY_ORCHESTRATE,
+
     /** 查询 range 授权详情。 */
     RANGE_READ,
 

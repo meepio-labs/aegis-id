@@ -369,6 +369,30 @@
     `id_slot_failover_session` 持久化证据；
   - `ManualSlotEntryIsolationManager` 仅作为显式开启的人工演示适配器，
     生产必须接入统一代理、路由开关或公司基础设施控制适配器。
+- DB_ONLY 恢复 NORMAL 编排：
+  - 会话状态机为 `CREATED → REDIS_READY → OLD_ENTRY_ISOLATED →
+    RECOVERING → RECOVERED`；恢复前可 `CANCELED`，编排失败进入 `FAILED`；
+  - `start` 校验 ACTIVE 的 `UNIQUE_TREND` 场景、槽范围、当前 epoch、
+    routeVersion 和 DB_ONLY 状态，但不提前冻结槽，避免破坏
+    `resumeSlotFromDbOnly` 要求的 DB_ONLY 身份；
+  - `verifyRedis` 通过 `RedisRecoveryReadinessManager` SPI 独立探测新
+    bucket；verified、证据和 bucket 必须三者同时匹配，请求体声明不算证明；
+  - `isolateOldEntry` 复用 `SlotEntryIsolationManager` SPI，要求 isolate
+    和 verify 双重确认后才能进入恢复执行阶段；
+  - `recover` 在会话达到 `OLD_ENTRY_ISOLATED` 后先一次性消费
+    `RECOVER_DB_ONLY` 审批，再推进 `RECOVERING` 并调用 DB 权威恢复原语；
+  - `RECOVERING` 是崩溃窗口，进程宕机后禁止自动重试，必须结合 DB 槽状态、
+    Redis 路由和审批单人工对账；
+  - 同一槽只允许一个非终态恢复会话；`id_slot_recovery_session.active_scope`
+    唯一键保证跨管理实例并发安全，终态写入 null 释放占位；
+  - 支持 start / verify-redis / isolate-old-entry / recover / cancel /
+    get / list HTTP API，写操作记录 `SUBMITTED → SUCCESS / FAILED` 审计；
+  - 会话支持内存实现和 MyBatis 实现，生产使用
+    `id_slot_recovery_session` 持久化证据；
+  - 恢复编排默认关闭，通过 `aegis.id.admin.slot-recovery.enabled=true`
+    显式开启；缺少 Redis 就绪适配器或旧入口隔离适配器时不创建 API。
+  - `ManualRedisRecoveryReadinessManager` 仅适合本地演练或显式人工流程，
+    生产必须提供真实 Redis 探测适配器。
 - 查询接口把底层 null 结果映射为 404。
 - 所有写操作记录 `SUBMITTED → SUCCESS / FAILED` 审计。
 - 宿主提供 MyBatis 会话与事务管理器时，自动使用
